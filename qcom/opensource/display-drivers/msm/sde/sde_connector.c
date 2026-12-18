@@ -2711,6 +2711,8 @@ sde_connector_atomic_best_encoder(struct drm_connector *connector,
 	return encoder;
 }
 
+extern bool drm_lindroid_container_owns_card0(struct drm_device *dev);
+
 static int sde_connector_atomic_check(struct drm_connector *connector,
 		struct drm_atomic_state *state)
 {
@@ -2722,6 +2724,18 @@ static int sde_connector_atomic_check(struct drm_connector *connector,
 	}
 
 	c_conn = to_sde_connector(connector);
+	if (connector->dev && drm_lindroid_container_owns_card0(connector->dev) && state) {
+		struct drm_connector_state *conn_state =
+			drm_atomic_get_new_connector_state(state, connector);
+		if (conn_state && conn_state->crtc) {
+			struct drm_crtc_state *crtc_state =
+				drm_atomic_get_new_crtc_state(state, conn_state->crtc);
+			if (crtc_state && crtc_state->active &&
+			    sde_connector_get_property(conn_state, CONNECTOR_PROP_LP) != SDE_MODE_DPMS_ON)
+				sde_connector_set_property_for_commit(connector, state,
+						CONNECTOR_PROP_LP, SDE_MODE_DPMS_ON);
+		}
+	}
 	if (c_conn->ops.atomic_check)
 		return c_conn->ops.atomic_check(connector,
 				c_conn->display, state);

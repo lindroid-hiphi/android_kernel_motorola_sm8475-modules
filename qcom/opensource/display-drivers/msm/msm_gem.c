@@ -1,3 +1,4 @@
+#include <linux/delay.h>
 /*
  * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
@@ -423,6 +424,8 @@ put_iova(struct drm_gem_object *obj)
 }
 
 /* get iova, taking a reference.  Should have a matching put */
+extern bool drm_lindroid_container_owns_card0(struct drm_device *dev);
+
 static int msm_gem_get_iova_locked(struct drm_gem_object *obj,
 		struct msm_gem_address_space *aspace, uint64_t *iova)
 {
@@ -440,8 +443,12 @@ static int msm_gem_get_iova_locked(struct drm_gem_object *obj,
 		struct dma_buf *dmabuf;
 		bool reattach = false;
 		unsigned long dma_map_attrs;
+		static bool gi_once;
+		bool trace_gi = (obj && obj->dev && drm_lindroid_container_owns_card0(obj->dev) && !gi_once);
 
+		if (trace_gi) { gi_once = true; pr_emerg("msm_gi: 1 before get_aspace_dev\n"); msleep(200); }
 		dev = msm_gem_get_aspace_device(aspace);
+		if (trace_gi) { pr_emerg("msm_gi: 2 dev=%p attach=%p sgt=%p\n", dev, obj->import_attach, msm_obj->sgt); msleep(200); }
 		if ((dev && obj->import_attach) &&
 				((dev != obj->import_attach->dev) ||
 				msm_obj->obj_dirty)) {
@@ -510,9 +517,11 @@ static int msm_gem_get_iova_locked(struct drm_gem_object *obj,
 			goto fail;
 		}
 
+		if (trace_gi) { pr_emerg("msm_gi: 3 before map_vma aspace=%p ops=%p\n", aspace, aspace ? aspace->ops : NULL); msleep(200); }
 		ret = msm_gem_map_vma(aspace, vma, msm_obj->sgt,
 				obj->size >> PAGE_SHIFT,
 				msm_obj->flags);
+		if (trace_gi) { pr_emerg("msm_gi: 4 after map_vma ret=%d iova=0x%llx\n", ret, vma->iova); msleep(200); }
 		if (ret)
 			goto fail;
 	}
@@ -1029,6 +1038,7 @@ void msm_gem_free_object(struct drm_gem_object *obj)
 	struct drm_device *dev = obj->dev;
 	struct msm_drm_private *priv = dev->dev_private;
 
+
 	/* object should not be on active list: */
 	WARN_ON(is_active(msm_obj));
 
@@ -1271,6 +1281,8 @@ fail_import:
 	return ret;
 }
 
+
+
 struct drm_gem_object *msm_gem_import(struct drm_device *dev,
 		struct dma_buf *dmabuf, struct sg_table *sgt)
 {
@@ -1312,7 +1324,8 @@ struct drm_gem_object *msm_gem_import(struct drm_device *dev,
 	ret = dma_buf_get_flags(dmabuf, &flags);
 	if (ret) {
 		DRM_ERROR("dma_buf_get_flags failure, err=%d\n", ret);
-	} else if ((flags & ION_FLAG_CACHED) == 0) {
+	} else if ((flags & ION_FLAG_CACHED) == 0 &&
+		   !drm_lindroid_container_owns_card0(dev)) {
 		DRM_DEBUG("Buffer is uncached type\n");
 		msm_obj->flags |= MSM_BO_SKIPSYNC;
 	}

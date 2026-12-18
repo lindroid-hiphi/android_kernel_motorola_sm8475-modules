@@ -71,6 +71,11 @@ sde_wb_connector_detect(struct drm_connector *connector,
 
 	SDE_DEBUG("\n");
 
+	{
+		extern bool drm_lindroid_container_owns_card0(struct drm_device *dev);
+		if (connector && connector->dev && drm_lindroid_container_owns_card0(connector->dev))
+			return connector_status_disconnected;
+	}
 	if (display)
 		rc = ((struct sde_wb_device *)display)->detect_status;
 

@@ -1,3 +1,4 @@
+#include <linux/types.h>
 /*
  * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
@@ -24,6 +25,7 @@
 #include "msm_kms.h"
 #include "sde_trace.h"
 #include <drm/drm_atomic_uapi.h>
+extern bool drm_lindroid_container_owns_card0(struct drm_device *dev);
 
 #define MULTIPLE_CONN_DETECTED(x) (x > 1)
 
@@ -550,15 +552,13 @@ int msm_atomic_prepare_fb(struct drm_plane *plane,
 	struct msm_drm_private *priv = plane->dev->dev_private;
 	struct msm_kms *kms = priv->kms;
 	struct drm_gem_object *obj;
-	struct msm_gem_object *msm_obj;
 	struct dma_fence *fence;
 
 	if (!new_state->fb)
 		return 0;
 
 	obj = msm_framebuffer_bo(new_state->fb, 0);
-	msm_obj = to_msm_bo(obj);
-	fence = dma_resv_get_excl_rcu(msm_obj->resv);
+	fence = dma_resv_get_excl_rcu(to_msm_bo(obj)->resv);
 
 	drm_atomic_set_fence_for_plane(new_state, fence);
 
@@ -575,16 +575,30 @@ static void complete_commit(struct msm_commit *c)
 	struct msm_drm_private *priv = dev->dev_private;
 	struct msm_kms *kms = priv->kms;
 
+	if (drm_lindroid_container_owns_card0(dev)) {
+		static bool cc0_once;
+		if (!cc0_once) { cc0_once = true; pr_emerg("msm_cc: 0 before_wait_fences\n"); msleep(200); }
+	}
 	drm_atomic_helper_wait_for_fences(dev, state, false);
 
-	kms->funcs->prepare_commit(kms, state);
+	{
+		static bool cc_traced;
+		bool trace_cc = drm_lindroid_container_owns_card0(dev) && !cc_traced;
+		if (trace_cc) { cc_traced = true; pr_emerg("msm_cc: 1 prepare_commit\n"); msleep(200); }
+		kms->funcs->prepare_commit(kms, state);
 
-	msm_atomic_helper_commit_modeset_disables(dev, state);
+		if (trace_cc) { pr_emerg("msm_cc: 2 modeset_disables\n"); msleep(200); }
+		msm_atomic_helper_commit_modeset_disables(dev, state);
 
-	drm_atomic_helper_commit_planes(dev, state,
-				DRM_PLANE_COMMIT_ACTIVE_ONLY);
+		if (trace_cc) { pr_emerg("msm_cc: 3 commit_planes\n"); msleep(200); }
+		drm_atomic_helper_commit_planes(dev, state,
+					DRM_PLANE_COMMIT_ACTIVE_ONLY);
 
-	msm_atomic_helper_commit_modeset_enables(dev, state);
+		if (trace_cc) { pr_emerg("msm_cc: 4 modeset_enables\n"); msleep(200); }
+		msm_atomic_helper_commit_modeset_enables(dev, state);
+
+		if (trace_cc) { pr_emerg("msm_cc: 5 wait_done\n"); msleep(200); }
+	}
 
 	/* NOTE: _wait_for_vblanks() only waits for vblank on
 	 * enabled CRTCs.  So we end up faulting when disabling
@@ -600,6 +614,7 @@ static void complete_commit(struct msm_commit *c)
 	 */
 
 	msm_atomic_wait_for_commit_done(dev, state);
+	if (drm_lindroid_container_owns_card0(dev)) { pr_emerg("msm_cc: 6 after_wait_done\n"); }
 
 	drm_atomic_helper_cleanup_planes(dev, state);
 
@@ -737,7 +752,13 @@ int msm_atomic_commit(struct drm_device *dev,
 	}
 
 	SDE_ATRACE_BEGIN("atomic_commit");
-	ret = drm_atomic_helper_prepare_planes(dev, state);
+	{
+		static bool ac_traced;
+		bool trace_ac = drm_lindroid_container_owns_card0(dev) && !ac_traced;
+		if (trace_ac) { ac_traced = true; pr_emerg("msm_ac: 1 prepare_planes\n"); msleep(200); }
+		ret = drm_atomic_helper_prepare_planes(dev, state);
+		if (trace_ac) { pr_emerg("msm_ac: 2 after_prepare ret=%d\n", ret); msleep(200); }
+	}
 	if (ret) {
 		SDE_ATRACE_END("atomic_commit");
 		return ret;
@@ -764,15 +785,15 @@ int msm_atomic_commit(struct drm_device *dev,
 				&& new_plane_state->fb) {
 			struct drm_gem_object *obj =
 				msm_framebuffer_bo(new_plane_state->fb, 0);
-			struct msm_gem_object *msm_obj = to_msm_bo(obj);
 			struct dma_fence *fence =
-				dma_resv_get_excl_rcu(msm_obj->resv);
+				dma_resv_get_excl_rcu(to_msm_bo(obj)->resv);
 
 			drm_atomic_set_fence_for_plane(new_plane_state, fence);
 		}
 		c->plane_mask |= (1 << drm_plane_index(plane));
 	}
 
+	if (drm_lindroid_container_owns_card0(dev)) { static bool ac3; if (!ac3) { ac3 = true; pr_emerg("msm_ac: 3 before_lock\n"); msleep(200); } }
 	/* Protection for prepare_fence callback */
 retry:
 	ret = drm_modeset_lock(&state->dev->mode_config.connection_mutex,
@@ -788,17 +809,29 @@ retry:
 	 * mark our set of crtc's as busy:
 	 */
 
+	if (drm_lindroid_container_owns_card0(dev)) { static bool ac4; if (!ac4) { ac4 = true; pr_emerg("msm_ac: 4 start_atomic\n"); msleep(200); } }
 	/* Start Atomic */
-	spin_lock(&priv->pending_crtcs_event.lock);
-	ret = wait_event_interruptible_locked(priv->pending_crtcs_event,
-			!(priv->pending_crtcs & c->crtc_mask) &&
-			!(priv->pending_planes & c->plane_mask));
-	if (ret == 0) {
-		DBG("start: %08x", c->crtc_mask);
-		priv->pending_crtcs |= c->crtc_mask;
-		priv->pending_planes |= c->plane_mask;
+	{
+		extern bool drm_lindroid_container_owns_card0(struct drm_device *dev);
+		spin_lock(&priv->pending_crtcs_event.lock);
+		if (drm_lindroid_container_owns_card0(dev) &&
+		    ((priv->pending_crtcs & c->crtc_mask) ||
+		     (priv->pending_planes & c->plane_mask))) {
+			pr_emerg("msm_atomic: clearing stale pending crtcs=0x%x planes=0x%x\n",
+				 priv->pending_crtcs, priv->pending_planes);
+			priv->pending_crtcs = 0;
+			priv->pending_planes = 0;
+		}
+		ret = wait_event_interruptible_locked(priv->pending_crtcs_event,
+				!(priv->pending_crtcs & c->crtc_mask) &&
+				!(priv->pending_planes & c->plane_mask));
+		if (ret == 0) {
+			DBG("start: %08x", c->crtc_mask);
+			priv->pending_crtcs |= c->crtc_mask;
+			priv->pending_planes |= c->plane_mask;
+		}
+		spin_unlock(&priv->pending_crtcs_event.lock);
 	}
-	spin_unlock(&priv->pending_crtcs_event.lock);
 
 	if (ret)
 		goto err_free;
@@ -831,6 +864,10 @@ retry:
 	 * current layout
 	 */
 
+	if (drm_lindroid_container_owns_card0(dev)) {
+		static bool disp_once;
+		if (!disp_once) { disp_once = true; pr_emerg("msm_ac: 5 before_dispatch\n"); msleep(200); }
+	}
 	drm_atomic_state_get(state);
 	msm_atomic_commit_dispatch(dev, state, c);
 

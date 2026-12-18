@@ -50,6 +50,7 @@
 #include <drm/drm_probe_helper.h>
 #include <linux/reboot.h>
 
+#include <linux/msm_kgsl_shim.h>
 #include "msm_drv.h"
 #include "msm_gem.h"
 #include "msm_kms.h"
@@ -827,6 +828,7 @@ priv_alloc_fail:
 	return ret;
 }
 
+static void msm_lindroid_drain_display(struct drm_device *ddev);
 static int msm_drm_component_init(struct device *dev)
 {
 	struct platform_device *pdev = to_platform_device(dev);
@@ -907,6 +909,13 @@ static int msm_drm_component_init(struct device *dev)
 	if (ret)
 		goto fail;
 	priv->registered = true;
+	{
+		extern void drm_lindroid_register_handoff_cb(struct drm_device *, void (*cb)(struct drm_device *));
+		extern void drm_lindroid_register_drain_cb(void (*cb)(struct drm_device *));
+		extern void sde_lindroid_reset_all_fences(struct drm_device *);
+		drm_lindroid_register_handoff_cb(ddev, sde_lindroid_reset_all_fences);
+		drm_lindroid_register_drain_cb(msm_lindroid_drain_display);
+	}
 
 	if (kms && kms->funcs && kms->funcs->cont_splash_config) {
 		ret = kms->funcs->cont_splash_config(kms, NULL);
@@ -976,6 +985,20 @@ mdss_init_fail:
 	return ret;
 }
 
+static void msm_lindroid_drain_display(struct drm_device *ddev)
+{
+	struct msm_drm_private *priv;
+	int rc = 0;
+
+	if (!ddev || !ddev->dev_private)
+		return;
+	priv = ddev->dev_private;
+	pr_emerg("msm_drv: drain_display start pending=0x%x\n", priv->pending_crtcs);
+	msm_wait_event_timeout(priv->pending_crtcs_event, !priv->pending_crtcs, 500, rc);
+	msm_atomic_flush_display_threads(priv);
+	pr_emerg("msm_drv: drain_display done rc=%d pending=0x%x\n", rc, priv->pending_crtcs);
+}
+
 void msm_atomic_flush_display_threads(struct msm_drm_private *priv)
 {
 	int i;
@@ -999,6 +1022,117 @@ void msm_atomic_flush_display_threads(struct msm_drm_private *priv)
  * DRM operations:
  */
 
+extern bool drm_lindroid_in_container(void);
+
+static inline const struct msm_kgsl_shim_ops *get_container_shim(void)
+{
+	return drm_lindroid_in_container() ? msm_kgsl_shim_get_ops() : NULL;
+}
+
+static int shim_mmap(struct file *filp, struct vm_area_struct *vma)
+{
+	const struct msm_kgsl_shim_ops *ops = get_container_shim();
+	return ops ? ops->mmap(filp, vma) : msm_gem_mmap(filp, vma);
+}
+static inline bool is_shim_gem_obj(struct drm_gem_object *obj)
+{
+	if (!obj)
+		return false;
+	if (obj->filp)
+		return true;
+	if (obj->import_attach && obj->import_attach->dev &&
+	    !strncmp(dev_name(obj->import_attach->dev), "msm-kgsl-shim", 13))
+		return true;
+	if (obj->dev && obj->dev->driver == NULL)
+		return true;
+	return false;
+}
+
+static struct sg_table *shim_prime_get_sg_table(struct drm_gem_object *obj)
+{
+	if (is_shim_gem_obj(obj) && msm_kgsl_shim_get_ops())
+		return msm_kgsl_shim_get_ops()->prime_get_sg_table(obj);
+	return msm_gem_prime_get_sg_table(obj);
+}
+
+static struct drm_gem_object *shim_gem_prime_import(struct drm_device *dev,
+		struct dma_buf *dma_buf)
+{
+	const struct msm_kgsl_shim_ops *ops = get_container_shim();
+	struct msm_gem_address_space *aspace;
+	struct device *smmu_dev;
+	struct dma_buf_attachment *attach;
+	struct drm_gem_object *obj;
+
+	if (ops && ops->prime_import)
+		return ops->prime_import(dev, dma_buf);
+
+	if (dma_buf->ops && dma_buf->ops->release == drm_gem_dmabuf_release) {
+		obj = dma_buf->priv;
+		if (obj->dev == dev) {
+			drm_gem_object_get(obj);
+			return obj;
+		}
+	}
+
+	aspace = msm_gem_smmu_address_space_get(dev, MSM_SMMU_DOMAIN_UNSECURE);
+	smmu_dev = (!IS_ERR_OR_NULL(aspace)) ? msm_gem_get_aspace_device(aspace) : dev->dev;
+
+	attach = dma_buf_attach(dma_buf, smmu_dev);
+	if (IS_ERR(attach))
+		return ERR_CAST(attach);
+
+	get_dma_buf(dma_buf);
+	obj = msm_gem_import(dev, dma_buf, NULL);
+	if (IS_ERR(obj)) {
+		dma_buf_detach(dma_buf, attach);
+		dma_buf_put(dma_buf);
+		return obj;
+	}
+	obj->import_attach = attach;
+	return obj;
+}
+
+static struct drm_gem_object *shim_prime_import_sg_table(struct drm_device *dev,
+		struct dma_buf_attachment *attach, struct sg_table *sgt)
+{
+	return msm_gem_prime_import_sg_table(dev, attach, sgt);
+}
+
+static void *shim_prime_vmap(struct drm_gem_object *obj)
+{
+	if (is_shim_gem_obj(obj) && msm_kgsl_shim_get_ops())
+		return msm_kgsl_shim_get_ops()->prime_vmap(obj);
+	return msm_gem_prime_vmap(obj);
+}
+
+static void shim_prime_vunmap(struct drm_gem_object *obj, void *vaddr)
+{
+	if (is_shim_gem_obj(obj) && msm_kgsl_shim_get_ops()) {
+		msm_kgsl_shim_get_ops()->prime_vunmap(obj, vaddr);
+		return;
+	}
+	msm_gem_prime_vunmap(obj, vaddr);
+}
+
+static int shim_prime_mmap(struct drm_gem_object *obj, struct vm_area_struct *vma)
+{
+	if (is_shim_gem_obj(obj) && msm_kgsl_shim_get_ops())
+		return msm_kgsl_shim_get_ops()->prime_mmap(obj, vma);
+	return msm_gem_prime_mmap(obj, vma);
+}
+
+static void shim_gem_free_object(struct drm_gem_object *obj)
+{
+	if (is_shim_gem_obj(obj) && msm_kgsl_shim_get_ops()) {
+		static bool gf_logged;
+		if (!gf_logged) { gf_logged = true; pr_emerg("msm_drv: shim_gem_free first obj=%p\n", obj); }
+		msm_kgsl_shim_get_ops()->gem_free(obj);
+	}
+	else
+		msm_gem_free_object(obj);
+}
+
 static int context_init(struct drm_device *dev, struct drm_file *file)
 {
 	struct msm_file_private *ctx;
@@ -1010,6 +1144,17 @@ static int context_init(struct drm_device *dev, struct drm_file *file)
 	mutex_init(&ctx->power_lock);
 
 	file->driver_priv = ctx;
+	if (get_container_shim()) {
+		int shim_ret = get_container_shim()->open(dev, file, &ctx->shim_ctx);
+		if (shim_ret) {
+			kfree(ctx);
+			return shim_ret;
+		}
+		if (pm_runtime_get_sync(dev->dev) >= 0)
+			ctx->enable_refcnt = 1;
+		else
+			pm_runtime_put_noidle(dev->dev);
+	}
 
 	if (dev && dev->dev_private) {
 		struct msm_drm_private *priv = dev->dev_private;
@@ -1066,6 +1211,8 @@ static void msm_postclose(struct drm_device *dev, struct drm_file *file)
 	}
 	mutex_unlock(&ctx->power_lock);
 
+	if (ctx->shim_ctx && msm_kgsl_shim_get_ops())
+		msm_kgsl_shim_get_ops()->postclose(dev, file, ctx->shim_ctx);
 	context_close(ctx);
 }
 
@@ -1120,14 +1267,20 @@ static void msm_lastclose(struct drm_device *dev)
 
 	msm_atomic_flush_display_threads(priv);
 
-	if (priv->fbdev) {
-		rc = drm_fb_helper_restore_fbdev_mode_unlocked(priv->fbdev);
-		if (rc)
-			DRM_ERROR("restore FBDEV mode failed: %d\n", rc);
-	} else if (kms && kms->client.dev) {
-		rc = drm_client_modeset_commit_locked(&kms->client);
-		if (rc)
-			DRM_ERROR("client modeset commit failed: %d\n", rc);
+	{
+		extern bool drm_lindroid_is_msm_card0(struct drm_device *dev);
+		pr_emerg("msm_drv: msm_lastclose card0_skip=%d\n", drm_lindroid_is_msm_card0(dev));
+		if (!drm_lindroid_is_msm_card0(dev)) {
+			if (priv->fbdev) {
+				rc = drm_fb_helper_restore_fbdev_mode_unlocked(priv->fbdev);
+				if (rc)
+					DRM_ERROR("restore FBDEV mode failed: %d\n", rc);
+			} else if (kms && kms->client.dev) {
+				rc = drm_client_modeset_commit_locked(&kms->client);
+				if (rc)
+					DRM_ERROR("client modeset commit failed: %d\n", rc);
+			}
+		}
 	}
 
 	/* wait again, before kms driver does it's lastclose commit */
@@ -1182,7 +1335,7 @@ static void msm_irq_uninstall(struct drm_device *dev)
  * DRM ioctls:
  */
 
-static int msm_ioctl_gem_new(struct drm_device *dev, void *data,
+static int __maybe_unused msm_ioctl_gem_new(struct drm_device *dev, void *data,
 		struct drm_file *file)
 {
 	struct drm_msm_gem_new *args = data;
@@ -1787,11 +1940,96 @@ fail:
 	return ret;
 }
 
+static inline void *ensure_ctx_shim(struct drm_device *dev, struct drm_file *file,
+				    const struct msm_kgsl_shim_ops *ops)
+{
+	struct msm_file_private *ctx = file->driver_priv;
+	if (!ctx || !ops)
+		return NULL;
+	if (!ctx->shim_ctx)
+		ops->open(dev, file, &ctx->shim_ctx);
+	return ctx->shim_ctx;
+}
+
+static int shim_ioctl_get_param(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	const struct msm_kgsl_shim_ops *ops = get_container_shim();
+	void *sctx = ensure_ctx_shim(dev, file, ops);
+	return sctx ? ops->ioctl(dev, file, sctx, DRM_MSM_GET_PARAM, data) : -EINVAL;
+}
+static int shim_ioctl_gem_new(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	const struct msm_kgsl_shim_ops *ops = get_container_shim();
+	void *sctx = ensure_ctx_shim(dev, file, ops);
+	return sctx ? ops->ioctl(dev, file, sctx, DRM_MSM_GEM_NEW, data) : msm_ioctl_gem_new(dev, data, file);
+}
+static int shim_ioctl_gem_info(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	const struct msm_kgsl_shim_ops *ops = get_container_shim();
+	void *sctx = ensure_ctx_shim(dev, file, ops);
+	return sctx ? ops->ioctl(dev, file, sctx, DRM_MSM_GEM_INFO, data) : -EINVAL;
+}
+static int shim_ioctl_gem_cpu_prep(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	const struct msm_kgsl_shim_ops *ops = get_container_shim();
+	void *sctx = ensure_ctx_shim(dev, file, ops);
+	return sctx ? ops->ioctl(dev, file, sctx, DRM_MSM_GEM_CPU_PREP, data) : msm_ioctl_gem_cpu_prep(dev, data, file);
+}
+static int shim_ioctl_gem_cpu_fini(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	const struct msm_kgsl_shim_ops *ops = get_container_shim();
+	void *sctx = ensure_ctx_shim(dev, file, ops);
+	return sctx ? ops->ioctl(dev, file, sctx, DRM_MSM_GEM_CPU_FINI, data) : msm_ioctl_gem_cpu_fini(dev, data, file);
+}
+static int shim_ioctl_gem_submit(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	const struct msm_kgsl_shim_ops *ops = get_container_shim();
+	void *sctx = ensure_ctx_shim(dev, file, ops);
+	return sctx ? ops->ioctl(dev, file, sctx, DRM_MSM_GEM_SUBMIT, data) : -EINVAL;
+}
+static int shim_ioctl_wait_fence(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	const struct msm_kgsl_shim_ops *ops = get_container_shim();
+	void *sctx = ensure_ctx_shim(dev, file, ops);
+	return sctx ? ops->ioctl(dev, file, sctx, DRM_MSM_WAIT_FENCE, data) : -EINVAL;
+}
+static int shim_ioctl_gem_madvise(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	const struct msm_kgsl_shim_ops *ops = get_container_shim();
+	void *sctx = ensure_ctx_shim(dev, file, ops);
+	return sctx ? ops->ioctl(dev, file, sctx, DRM_MSM_GEM_MADVISE, data) : msm_ioctl_gem_madvise(dev, data, file);
+}
+static int shim_ioctl_sq_new(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	const struct msm_kgsl_shim_ops *ops = get_container_shim();
+	void *sctx = ensure_ctx_shim(dev, file, ops);
+	return sctx ? ops->ioctl(dev, file, sctx, DRM_MSM_SUBMITQUEUE_NEW, data) : -EINVAL;
+}
+static int shim_ioctl_sq_close(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	const struct msm_kgsl_shim_ops *ops = get_container_shim();
+	void *sctx = ensure_ctx_shim(dev, file, ops);
+	return sctx ? ops->ioctl(dev, file, sctx, DRM_MSM_SUBMITQUEUE_CLOSE, data) : -EINVAL;
+}
+static int shim_ioctl_sq_query(struct drm_device *dev, void *data, struct drm_file *file)
+{
+	const struct msm_kgsl_shim_ops *ops = get_container_shim();
+	void *sctx = ensure_ctx_shim(dev, file, ops);
+	return sctx ? ops->ioctl(dev, file, sctx, DRM_MSM_SUBMITQUEUE_QUERY, data) : -EINVAL;
+}
+
 static const struct drm_ioctl_desc msm_ioctls[] = {
-	DRM_IOCTL_DEF_DRV(MSM_GEM_NEW,      msm_ioctl_gem_new,      DRM_AUTH|DRM_RENDER_ALLOW),
-	DRM_IOCTL_DEF_DRV(MSM_GEM_CPU_PREP, msm_ioctl_gem_cpu_prep, DRM_AUTH|DRM_RENDER_ALLOW),
-	DRM_IOCTL_DEF_DRV(MSM_GEM_CPU_FINI, msm_ioctl_gem_cpu_fini, DRM_AUTH|DRM_RENDER_ALLOW),
-	DRM_IOCTL_DEF_DRV(MSM_GEM_MADVISE,  msm_ioctl_gem_madvise,  DRM_AUTH|DRM_RENDER_ALLOW),
+	DRM_IOCTL_DEF_DRV(MSM_GET_PARAM,         shim_ioctl_get_param,    DRM_AUTH|DRM_RENDER_ALLOW),
+	DRM_IOCTL_DEF_DRV(MSM_GEM_NEW,           shim_ioctl_gem_new,      DRM_AUTH|DRM_RENDER_ALLOW),
+	DRM_IOCTL_DEF_DRV(MSM_GEM_INFO,          shim_ioctl_gem_info,     DRM_AUTH|DRM_RENDER_ALLOW),
+	DRM_IOCTL_DEF_DRV(MSM_GEM_CPU_PREP,      shim_ioctl_gem_cpu_prep, DRM_AUTH|DRM_RENDER_ALLOW),
+	DRM_IOCTL_DEF_DRV(MSM_GEM_CPU_FINI,      shim_ioctl_gem_cpu_fini, DRM_AUTH|DRM_RENDER_ALLOW),
+	DRM_IOCTL_DEF_DRV(MSM_GEM_SUBMIT,        shim_ioctl_gem_submit,   DRM_AUTH|DRM_RENDER_ALLOW),
+	DRM_IOCTL_DEF_DRV(MSM_WAIT_FENCE,        shim_ioctl_wait_fence,   DRM_AUTH|DRM_RENDER_ALLOW),
+	DRM_IOCTL_DEF_DRV(MSM_GEM_MADVISE,       shim_ioctl_gem_madvise,  DRM_AUTH|DRM_RENDER_ALLOW),
+	DRM_IOCTL_DEF_DRV(MSM_SUBMITQUEUE_NEW,   shim_ioctl_sq_new,       DRM_AUTH|DRM_RENDER_ALLOW),
+	DRM_IOCTL_DEF_DRV(MSM_SUBMITQUEUE_CLOSE, shim_ioctl_sq_close,     DRM_AUTH|DRM_RENDER_ALLOW),
+	DRM_IOCTL_DEF_DRV(MSM_SUBMITQUEUE_QUERY, shim_ioctl_sq_query,     DRM_AUTH|DRM_RENDER_ALLOW),
 	DRM_IOCTL_DEF_DRV(SDE_WB_CONFIG, sde_wb_config, DRM_UNLOCKED|DRM_AUTH),
 	DRM_IOCTL_DEF_DRV(MSM_REGISTER_EVENT,  msm_ioctl_register_event,
 			  DRM_UNLOCKED),
@@ -1821,14 +2059,58 @@ static const struct file_operations fops = {
 	.poll               = drm_poll,
 	.read               = drm_read,
 	.llseek             = no_llseek,
-	.mmap               = msm_gem_mmap,
+	.mmap               = shim_mmap,
 };
+
+static int shim_dumb_create(struct drm_file *file, struct drm_device *dev,
+			    struct drm_mode_create_dumb *args)
+{
+	const struct msm_kgsl_shim_ops *ops = get_container_shim();
+	void *sctx = ensure_ctx_shim(dev, file, ops);
+
+	if (sctx) {
+		struct drm_msm_gem_new req = {
+			.flags = MSM_BO_WC,
+		};
+		int ret;
+
+		args->pitch = ALIGN(args->width * DIV_ROUND_UP(args->bpp, 8), 64);
+		args->size = PAGE_ALIGN((u64)args->pitch * args->height);
+		req.size = args->size;
+		ret = ops->ioctl(dev, file, sctx, DRM_MSM_GEM_NEW, &req);
+		if (!ret)
+			args->handle = req.handle;
+		return ret;
+	}
+	return msm_gem_dumb_create(file, dev, args);
+}
+
+static int shim_dumb_map_offset(struct drm_file *file, struct drm_device *dev,
+				uint32_t handle, uint64_t *offset)
+{
+	const struct msm_kgsl_shim_ops *ops = get_container_shim();
+	void *sctx = ensure_ctx_shim(dev, file, ops);
+
+	if (sctx) {
+		struct drm_msm_gem_info req = {
+			.handle = handle,
+			.info = MSM_INFO_GET_OFFSET,
+		};
+		int ret = ops->ioctl(dev, file, sctx, DRM_MSM_GEM_INFO, &req);
+		if (!ret)
+			*offset = req.value;
+		return ret;
+	}
+	return msm_gem_dumb_map_offset(file, dev, handle, offset);
+}
 
 static struct drm_driver msm_driver = {
 	.driver_features    = DRIVER_GEM |
 				DRIVER_RENDER |
 				DRIVER_ATOMIC |
-				DRIVER_MODESET,
+				DRIVER_MODESET |
+				DRIVER_SYNCOBJ |
+				DRIVER_SYNCOBJ_TIMELINE,
 	.open               = msm_open,
 	.postclose          = msm_postclose,
 	.lastclose          = msm_lastclose,
@@ -1836,21 +2118,21 @@ static struct drm_driver msm_driver = {
 	.irq_preinstall     = msm_irq_preinstall,
 	.irq_postinstall    = msm_irq_postinstall,
 	.irq_uninstall      = msm_irq_uninstall,
-	.gem_free_object_unlocked    = msm_gem_free_object,
+	.gem_free_object_unlocked    = shim_gem_free_object,
 	.gem_vm_ops         = &vm_ops,
-	.dumb_create        = msm_gem_dumb_create,
-	.dumb_map_offset    = msm_gem_dumb_map_offset,
+	.dumb_create        = shim_dumb_create,
+	.dumb_map_offset    = shim_dumb_map_offset,
 	.prime_handle_to_fd = drm_gem_prime_handle_to_fd,
 	.prime_fd_to_handle = drm_gem_prime_fd_to_handle,
 	.gem_prime_export   = drm_gem_prime_export,
-	.gem_prime_import   = msm_gem_prime_import,
+	.gem_prime_import   = shim_gem_prime_import,
 	.gem_prime_pin      = msm_gem_prime_pin,
 	.gem_prime_unpin    = msm_gem_prime_unpin,
-	.gem_prime_get_sg_table = msm_gem_prime_get_sg_table,
-	.gem_prime_import_sg_table = msm_gem_prime_import_sg_table,
-	.gem_prime_vmap     = msm_gem_prime_vmap,
-	.gem_prime_vunmap   = msm_gem_prime_vunmap,
-	.gem_prime_mmap     = msm_gem_prime_mmap,
+	.gem_prime_get_sg_table = shim_prime_get_sg_table,
+	.gem_prime_import_sg_table = shim_prime_import_sg_table,
+	.gem_prime_vmap     = shim_prime_vmap,
+	.gem_prime_vunmap   = shim_prime_vunmap,
+	.gem_prime_mmap     = shim_prime_mmap,
 	.ioctls             = msm_ioctls,
 	.num_ioctls         = ARRAY_SIZE(msm_ioctls),
 	.fops               = &fops,

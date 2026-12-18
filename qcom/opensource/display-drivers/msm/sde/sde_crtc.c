@@ -1,3 +1,4 @@
+#include <linux/types.h>
 /*
  * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  * Copyright (c) 2014-2021 The Linux Foundation. All rights reserved.
@@ -18,6 +19,9 @@
  */
 
 #define pr_fmt(fmt)	"[drm:%s:%d] " fmt, __func__, __LINE__
+#include <linux/delay.h>
+struct drm_device;
+extern bool drm_lindroid_container_owns_card0(struct drm_device *dev);
 #include <linux/sort.h>
 #include <linux/debugfs.h>
 #include <linux/ktime.h>
@@ -596,6 +600,8 @@ static bool sde_crtc_mode_fixup(struct drm_crtc *crtc,
 	return true;
 }
 
+extern bool drm_lindroid_container_owns_card0(struct drm_device *dev);
+
 static void _sde_crtc_setup_blend_cfg(struct sde_crtc_mixer *mixer,
 	struct sde_plane_state *pstate, struct sde_format *format)
 {
@@ -611,6 +617,13 @@ static void _sde_crtc_setup_blend_cfg(struct sde_crtc_mixer *mixer,
 		bg_alpha = sde_plane_get_property(pstate, PLANE_PROP_BG_ALPHA);
 	blend_op = SDE_BLEND_FG_ALPHA_FG_CONST | SDE_BLEND_BG_ALPHA_BG_CONST;
 	blend_type = sde_plane_get_property(pstate, PLANE_PROP_BLEND_OP);
+	if (plane_state && plane_state->crtc &&
+	    drm_lindroid_container_owns_card0(plane_state->crtc->dev)) {
+		fg_alpha = 0xFF;
+		bg_alpha = 0x00;
+		blend_type = format->alpha_enable ?
+			SDE_DRM_BLEND_OP_PREMULTIPLIED : SDE_DRM_BLEND_OP_OPAQUE;
+	}
 
 	SDE_DEBUG("blend type:0x%x blend alpha:0x%x bg_alpha:0x%x\n",
 			blend_type, fg_alpha, bg_alpha);
@@ -1518,7 +1531,9 @@ static void _sde_crtc_setup_blend_cfg_by_stage(struct sde_crtc_mixer *mixer,
 	u32 blend_type;
 
 	for (i = cnt - 1; i >= 0; i--) {
-		blend_type = sde_plane_get_property(pstates[i].sde_pstate,
+		blend_type = (pstates[i].sde_pstate->base.crtc && drm_lindroid_container_owns_card0(pstates[i].sde_pstate->base.crtc->dev)) ?
+			SDE_DRM_BLEND_OP_PREMULTIPLIED :
+			sde_plane_get_property(pstates[i].sde_pstate,
 				PLANE_PROP_BLEND_OP);
 		/* stage has already been programmed or BLEND_OP_SKIP type */
 		if (blend_stage[pstates[i].sde_pstate->stage] ||
@@ -1611,7 +1626,13 @@ static void _sde_crtc_blend_setup_mixer(struct drm_crtc *crtc,
 			goto end;
 		}
 
-		blend_type = sde_plane_get_property(pstate,
+		if (drm_lindroid_container_owns_card0(crtc->dev) &&
+		    pstate->base.plane && pstate->base.plane->base.id != 84)
+			continue;
+
+		blend_type = drm_lindroid_container_owns_card0(crtc->dev) ?
+			SDE_DRM_BLEND_OP_PREMULTIPLIED :
+			sde_plane_get_property(pstate,
 					PLANE_PROP_BLEND_OP);
 
 		if (blend_type == SDE_DRM_BLEND_OP_SKIP) {
@@ -1663,7 +1684,8 @@ static void _sde_crtc_blend_setup_mixer(struct drm_crtc *crtc,
 
 			for (lm_idx = 0; lm_idx < sde_crtc->num_mixers;
 							lm_idx++) {
-				if (bg_alpha_enable && !format->alpha_enable)
+				if (bg_alpha_enable && !format->alpha_enable &&
+				    !drm_lindroid_container_owns_card0(crtc->dev))
 					mixer[lm_idx].mixer_op_mode = 0;
 				else
 					mixer[lm_idx].mixer_op_mode |=
@@ -2565,22 +2587,39 @@ void sde_crtc_prepare_commit(struct drm_crtc *crtc,
 	/* identify connectors attached to this crtc */
 	cstate->num_connectors = 0;
 
-	drm_connector_list_iter_begin(dev, &conn_iter);
-	drm_for_each_connector_iter(conn, &conn_iter)
-		if (conn->state && conn->state->crtc == crtc &&
-				cstate->num_connectors < MAX_CONNECTORS) {
-			encoder = conn->state->best_encoder;
-			if (encoder)
-				sde_encoder_register_frame_event_callback(
-						encoder,
-						sde_crtc_frame_event_cb,
-						crtc);
+	{
+		static bool was_container_master;
+		bool is_container = drm_lindroid_container_owns_card0(dev);
+		bool need_fence_reset = is_container && !was_container_master;
 
-			cstate->connectors[cstate->num_connectors++] = conn;
-			sde_connector_prepare_fence(conn);
-			sde_encoder_set_clone_mode(encoder, crtc->state);
+		was_container_master = is_container;
+		if (is_container) {
+			extern void drm_lindroid_mark_kwin_active(void);
+			drm_lindroid_mark_kwin_active();
 		}
-	drm_connector_list_iter_end(&conn_iter);
+		if (need_fence_reset)
+			sde_fence_signal(sde_crtc->output_fence,
+					 ktime_get(), SDE_FENCE_RESET_TIMELINE);
+
+		drm_connector_list_iter_begin(dev, &conn_iter);
+		drm_for_each_connector_iter(conn, &conn_iter)
+			if (conn->state && conn->state->crtc == crtc &&
+					cstate->num_connectors < MAX_CONNECTORS) {
+				encoder = conn->state->best_encoder;
+				if (encoder)
+					sde_encoder_register_frame_event_callback(
+							encoder,
+							sde_crtc_frame_event_cb,
+							crtc);
+
+				cstate->connectors[cstate->num_connectors++] = conn;
+				if (need_fence_reset)
+					sde_connector_commit_reset(conn, ktime_get());
+				sde_connector_prepare_fence(conn);
+				sde_encoder_set_clone_mode(encoder, crtc->state);
+			}
+		drm_connector_list_iter_end(&conn_iter);
+	}
 
 	/* prepare main output fence */
 	sde_fence_prepare(sde_crtc->output_fence);
@@ -3677,12 +3716,17 @@ static void sde_crtc_atomic_begin(struct drm_crtc *crtc,
 	sde_crtc = to_sde_crtc(crtc);
 	dev = crtc->dev;
 
+	if (drm_lindroid_container_owns_card0(crtc->dev)) {
+		static bool en_once;
+		if (!en_once) { en_once = true; pr_emerg("sde_crtc: enable crtc=%d\n", crtc->base.id); msleep(200); }
+	}
 	if (!sde_crtc->num_mixers) {
 		_sde_crtc_setup_mixers(crtc);
 		_sde_crtc_setup_is_ppsplit(crtc->state);
 		_sde_crtc_setup_lm_bounds(crtc, crtc->state);
 		_sde_crtc_clear_all_blend_stages(sde_crtc);
-	} else if (sde_crtc->num_mixers && sde_crtc->reinit_crtc_mixers) {
+	}
+	if (sde_crtc->num_mixers && sde_crtc->reinit_crtc_mixers) {
 		_sde_crtc_setup_mixers(crtc);
 		sde_crtc->reinit_crtc_mixers = false;
 	}
@@ -4134,6 +4178,10 @@ void sde_crtc_commit_kickoff(struct drm_crtc *crtc,
 
 	idle_pc_state = sde_crtc_get_property(cstate, CRTC_PROP_IDLE_PC_STATE);
 
+	if (drm_lindroid_container_owns_card0(dev)) {
+		static bool ko_once;
+		if (!ko_once) { ko_once = true; pr_emerg("sde_crtc: kickoff crtc=%d mixers=%d\n", crtc->base.id, sde_crtc->num_mixers); msleep(200); }
+	}
 	sde_crtc->kickoff_in_progress = true;
 	list_for_each_entry(encoder, &dev->mode_config.encoder_list, head) {
 		if (encoder->crtc != crtc)
@@ -4801,6 +4849,13 @@ static void sde_crtc_enable(struct drm_crtc *crtc,
 
 	mutex_unlock(&sde_crtc->crtc_lock);
 
+	if (!sde_crtc->num_mixers) {
+		_sde_crtc_setup_mixers(crtc);
+		_sde_crtc_setup_is_ppsplit(crtc->state);
+		_sde_crtc_setup_lm_bounds(crtc, crtc->state);
+		_sde_crtc_clear_all_blend_stages(sde_crtc);
+	}
+
 	spin_lock_irqsave(&sde_crtc->spin_lock, flags);
 	list_for_each_entry(node, &sde_crtc->user_event_list, list) {
 		ret = 0;
@@ -5326,7 +5381,10 @@ static int _sde_crtc_check_zpos(struct drm_crtc_state *state,
 	if (rc)
 		return rc;
 
-	if (!sde_is_custom_client()) {
+	if (crtc && crtc->dev && drm_lindroid_container_owns_card0(crtc->dev)) {
+		for (i = 0; i < cnt; i++)
+			pstates[i].stage = i;
+	} else if (!sde_is_custom_client()) {
 		int stage_old = pstates[0].stage;
 
 		z_pos = 0;
@@ -5620,6 +5678,7 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
 
 	_sde_crtc_setup_is_ppsplit(state);
 	_sde_crtc_setup_lm_bounds(crtc, state);
+	if (drm_lindroid_container_owns_card0(dev)) pr_emerg("sde_chk: 1 pstates\n");
 
 	rc = _sde_crtc_atomic_check_pstates(crtc, state, pstates,
 			multirect_plane);
@@ -5627,6 +5686,7 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
 		SDE_ERROR("crtc%d failed pstate check %d\n", crtc->base.id, rc);
 		goto end;
 	}
+	if (drm_lindroid_container_owns_card0(dev)) pr_emerg("sde_chk: 2 perf\n");
 
 	rc = sde_core_perf_crtc_check(crtc, state);
 	if (rc) {
@@ -5634,12 +5694,14 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
 				crtc->base.id, rc);
 		goto end;
 	}
+	if (drm_lindroid_container_owns_card0(dev)) pr_emerg("sde_chk: 3 rois\n");
 
 	rc = _sde_crtc_check_rois(crtc, state);
 	if (rc) {
 		SDE_ERROR("crtc%d failed roi check %d\n", crtc->base.id, rc);
 		goto end;
 	}
+	if (drm_lindroid_container_owns_card0(dev)) pr_emerg("sde_chk: 4 cp\n");
 
 	rc = sde_cp_crtc_check_properties(crtc, state);
 	if (rc) {
@@ -5648,6 +5710,7 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
 		goto end;
 	}
 end:
+	if (drm_lindroid_container_owns_card0(dev)) pr_emerg("sde_chk: 5 done rc=%d\n", rc);
 	kfree(pstates);
 	kfree(multirect_plane);
 	return rc;
@@ -7871,4 +7934,31 @@ void _sde_crtc_vm_release_notify(struct drm_crtc *crtc)
 	uint32_t val = 1;
 
 	sde_crtc_event_notify(crtc, DRM_EVENT_VM_RELEASE, &val, sizeof(uint32_t));
+}
+
+void sde_lindroid_reset_all_fences(struct drm_device *dev)
+{
+	struct msm_drm_private *priv;
+	struct drm_connector *conn;
+	struct drm_connector_list_iter conn_iter;
+	int i;
+
+	if (!dev || !dev->dev_private)
+		return;
+	priv = dev->dev_private;
+	for (i = 0; i < priv->num_crtcs; i++) {
+		if (priv->crtcs[i]) {
+			struct sde_crtc *sc = to_sde_crtc(priv->crtcs[i]);
+			if (sc && sc->output_fence)
+				sde_fence_signal(sc->output_fence, ktime_get(),
+						 SDE_FENCE_RESET_TIMELINE);
+		}
+	}
+	drm_connector_list_iter_begin(dev, &conn_iter);
+	drm_for_each_connector_iter(conn, &conn_iter) {
+		if (conn->state && conn->state->crtc)
+			sde_connector_complete_commit(conn, ktime_get(),
+						      SDE_FENCE_RESET_TIMELINE);
+	}
+	drm_connector_list_iter_end(&conn_iter);
 }

@@ -150,6 +150,9 @@ struct msm_gem_object {
 	/* iova address and aligned offset */
 	uint64_t iova;
 	uint32_t offset;
+	u32 kgsl_id;
+	u64 kgsl_gpuaddr;
+	void *kgsl_priv;
 };
 #define to_msm_bo(x) container_of(x, struct msm_gem_object, base)
 

@@ -44,7 +44,7 @@
 #include <drm/drm_atomic_helper.h>
 #include <drm/drm_plane_helper.h>
 #include <drm/drm_fb_helper.h>
-#include <drm/msm_drm.h>
+#include <uapi/drm/msm_drm.h>
 #include <drm/sde_drm.h>
 #include <drm/drm_file.h>
 #include <drm/drm_gem.h>
@@ -96,6 +96,8 @@ struct msm_file_private {
 
 	/* protects enable_refcnt */
 	struct mutex power_lock;
+	void *shim_ctx;
+	void *kgsl_priv;
 };
 
 enum msm_mdp_plane_property {

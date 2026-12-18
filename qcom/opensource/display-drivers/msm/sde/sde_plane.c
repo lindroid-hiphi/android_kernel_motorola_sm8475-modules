@@ -137,6 +137,8 @@ struct sde_plane {
 
 #define to_sde_plane(x) container_of(x, struct sde_plane, base)
 
+extern bool drm_lindroid_container_owns_card0(struct drm_device *dev);
+
 static int plane_prop_array[PLANE_PROP_COUNT] = {SDE_PLANE_DIRTY_ALL};
 
 static struct sde_kms *_sde_plane_get_kms(struct drm_plane *plane)
@@ -2653,7 +2655,8 @@ static int _sde_plane_sspp_atomic_check_helper(struct sde_plane *psde,
 				dst.x, dst.y, dst.w, dst.h);
 		ret = -EINVAL;
 	} else if (SDE_FORMAT_IS_UBWC(fmt) &&
-		!psde->catalog->ubwc_version) {
+		(!psde->catalog->ubwc_version ||
+		 (psde->base.dev && drm_lindroid_container_owns_card0(psde->base.dev)))) {
 		SDE_ERROR_PLANE(psde, "ubwc not supported\n");
 		ret = -EINVAL;
 	}
@@ -2773,6 +2776,9 @@ static int sde_plane_atomic_check(struct drm_plane *plane,
 	psde = to_sde_plane(plane);
 	pstate = to_sde_plane_state(state);
 
+	if (plane->dev && drm_lindroid_container_owns_card0(plane->dev))
+		pr_emerg("sde_plane_chk: enter plane=%d fb=%p\n", plane->base.id, state->fb);
+
 	SDE_DEBUG_PLANE(psde, "\n");
 
 	ret = sde_plane_rot_atomic_check(plane, state);
@@ -2782,6 +2788,8 @@ static int sde_plane_atomic_check(struct drm_plane *plane,
 	ret = sde_plane_sspp_atomic_check(plane, state);
 
 exit:
+	if (plane && plane->dev && drm_lindroid_container_owns_card0(plane->dev))
+		pr_emerg("sde_plane_chk: exit plane=%d ret=%d\n", plane->base.id, ret);
 	return ret;
 }
 
@@ -2805,7 +2813,8 @@ void sde_plane_flush(struct drm_plane *plane)
 	if (psde->is_error)
 		/* force white frame with 100% alpha pipe output on error */
 		_sde_plane_color_fill(psde, 0xFFFFFF, 0xFF);
-	else if (psde->color_fill & SDE_PLANE_COLOR_FILL_FLAG)
+	else if ((psde->color_fill & SDE_PLANE_COLOR_FILL_FLAG) &&
+		 !(plane->dev && drm_lindroid_container_owns_card0(plane->dev)))
 		/* force 100% alpha */
 		_sde_plane_color_fill(psde, psde->color_fill, 0xFF);
 	else if (psde->pipe_hw && psde->csc_ptr && psde->pipe_hw->ops.setup_csc)
@@ -3114,6 +3123,8 @@ static void _sde_plane_update_roi_config(struct drm_plane *plane,
 	/* check for color fill */
 	psde->color_fill = (uint32_t)sde_plane_get_property(pstate,
 			PLANE_PROP_COLOR_FILL);
+	if (plane->dev && drm_lindroid_container_owns_card0(plane->dev))
+		psde->color_fill = 0;
 	if (psde->color_fill & SDE_PLANE_COLOR_FILL_FLAG) {
 		/* skip remaining processing on color fill */
 		pstate->dirty = 0x0;
@@ -3414,6 +3425,8 @@ static int sde_plane_sspp_atomic_update(struct drm_plane *plane,
 	if (pstate->dirty & SDE_PLANE_DIRTY_RECTS)
 		memset(&(psde->pipe_cfg), 0, sizeof(struct sde_hw_pipe_cfg));
 
+	if (drm_lindroid_container_owns_card0(plane->dev))
+		pr_emerg("sde_plane: update pipe=%d fmt=%4.4s %ux%u pitch=%u\n", psde->pipe, (char *)&fb->format->format, fb->width, fb->height, fb->pitches[0]);
 	_sde_plane_set_scanout(plane, pstate, &psde->pipe_cfg, fb);
 
 	is_rt = sde_crtc_is_rt_client(crtc, crtc->state);
@@ -3490,6 +3503,11 @@ static void sde_plane_atomic_update(struct drm_plane *plane,
 {
 	struct sde_plane *psde;
 	struct drm_plane_state *state;
+
+	if (plane && plane->dev && drm_lindroid_container_owns_card0(plane->dev) && plane->state && plane->state->fb) {
+		static bool pl_logged;
+		if (!pl_logged) { pl_logged = true; pr_emerg("sde_plane: first container update plane=%u fb=%u\n", plane->base.id, plane->state->fb->base.id); }
+	}
 
 	if (!plane) {
 		SDE_ERROR("invalid plane\n");

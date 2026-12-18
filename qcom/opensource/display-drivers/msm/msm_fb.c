@@ -1,3 +1,4 @@
+#include <linux/delay.h>
 /*
  * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
  * Copyright (C) 2013 Red Hat
@@ -22,9 +23,11 @@
 #include <drm/drm_gem_framebuffer_helper.h>
 #include <drm/drm_probe_helper.h>
 
+#include <linux/dma-buf.h>
 #include "msm_drv.h"
 #include "msm_kms.h"
 #include "msm_gem.h"
+#include "msm_mmu.h"
 
 struct msm_framebuffer {
 	struct drm_framebuffer base;
@@ -115,8 +118,15 @@ int msm_framebuffer_prepare(struct drm_framebuffer *fb,
 	msm_fb = to_msm_framebuffer(fb);
 	n = fb->format->num_planes;
 	for (i = 0; i < n; i++) {
-		ret = msm_gem_get_iova(fb->obj[i], aspace, &iova);
-		DBG("FB[%u]: iova[%d]: %08llx (%d)", fb->base.id, i, iova, ret);
+		{
+			extern bool drm_lindroid_container_owns_card0(struct drm_device *dev);
+			static bool fb_traced;
+			bool trace_fb = (fb && fb->dev && drm_lindroid_container_owns_card0(fb->dev) && !fb_traced);
+			if (trace_fb) { fb_traced = true; pr_emerg("msm_fb: before_get_iova fb=%u obj=%p aspace=%p\n", fb->base.id, fb->obj[i], aspace); msleep(200); }
+			ret = msm_gem_get_iova(fb->obj[i], aspace, &iova);
+			if (trace_fb) { pr_emerg("msm_fb: prepare fb=%u plane=%d iova=0x%llx ret=%d\n", fb->base.id, i, iova, ret); msleep(200); }
+		}
+			DBG("FB[%u]: iova[%d]: %08llx (%d)", fb->base.id, i, iova, ret);
 		if (ret)
 			return ret;
 	}
@@ -204,11 +214,83 @@ struct drm_framebuffer *msm_framebuffer_create(struct drm_device *dev,
 	struct drm_framebuffer *fb;
 	int ret, i, n = info->num_planes;
 
+	pr_emerg("msm_sde: fb_create %ux%u fmt=%4.4s mod=0x%llx\n", mode_cmd->width, mode_cmd->height, (char *)&mode_cmd->pixel_format, mode_cmd->modifier[0]);
+
 	for (i = 0; i < n; i++) {
 		bos[i] = drm_gem_object_lookup(file, mode_cmd->handles[i]);
 		if (!bos[i]) {
 			ret = -ENXIO;
 			goto out_unref;
+		}
+		if (bos[i]->funcs || bos[i]->filp) {
+			struct dma_buf *dbuf;
+			struct drm_gem_object *sde_bo;
+
+			if (bos[i]->import_attach && bos[i]->import_attach->dmabuf) {
+				dbuf = bos[i]->import_attach->dmabuf;
+				get_dma_buf(dbuf);
+			} else {
+				dbuf = drm_gem_prime_export(bos[i], O_RDWR | O_CLOEXEC);
+			}
+			if (IS_ERR(dbuf)) {
+				ret = PTR_ERR(dbuf);
+				goto out_unref;
+			}
+			{
+				struct msm_gem_address_space *aspace =
+					msm_gem_smmu_address_space_get(dev, MSM_SMMU_DOMAIN_UNSECURE);
+				struct device *smmu_dev = (!IS_ERR_OR_NULL(aspace)) ?
+					msm_gem_get_aspace_device(aspace) : dev->dev;
+				struct dma_buf_attachment *attach = dma_buf_attach(dbuf, smmu_dev);
+				struct sg_table *sgt;
+				int npages;
+
+				if (IS_ERR(attach)) {
+					dma_buf_put(dbuf);
+					drm_gem_object_put(bos[i]);
+					bos[i] = NULL;
+					ret = PTR_ERR(attach);
+					goto out_unref;
+				}
+				sgt = dma_buf_map_attachment(attach, DMA_BIDIRECTIONAL);
+				if (IS_ERR(sgt)) {
+					dma_buf_detach(dbuf, attach);
+					dma_buf_put(dbuf);
+					drm_gem_object_put(bos[i]);
+					bos[i] = NULL;
+					ret = PTR_ERR(sgt);
+					goto out_unref;
+				}
+				sde_bo = msm_gem_import(dev, dbuf, sgt);
+				if (IS_ERR(sde_bo)) {
+					dma_buf_unmap_attachment(attach, sgt, DMA_BIDIRECTIONAL);
+					dma_buf_detach(dbuf, attach);
+					dma_buf_put(dbuf);
+					drm_gem_object_put(bos[i]);
+					bos[i] = NULL;
+					ret = PTR_ERR(sde_bo);
+					goto out_unref;
+				}
+				npages = sde_bo->size >> PAGE_SHIFT;
+				to_msm_bo(sde_bo)->pages = kvmalloc_array(npages, sizeof(struct page *), GFP_KERNEL);
+				if (!to_msm_bo(sde_bo)->pages ||
+				    drm_prime_sg_to_page_addr_arrays(sgt, to_msm_bo(sde_bo)->pages, NULL, npages)) {
+					kvfree(to_msm_bo(sde_bo)->pages);
+					to_msm_bo(sde_bo)->pages = NULL;
+					dma_buf_unmap_attachment(attach, sgt, DMA_BIDIRECTIONAL);
+					dma_buf_detach(dbuf, attach);
+					dma_buf_put(dbuf);
+					drm_gem_object_put(sde_bo);
+					drm_gem_object_put(bos[i]);
+					bos[i] = NULL;
+					ret = -ENOMEM;
+					goto out_unref;
+				}
+				sde_bo->import_attach = attach;
+				pr_emerg("msm_fb: imported sde_bo=%p plane=%d size=%zu\n", sde_bo, i, sde_bo->size);
+				drm_gem_object_put(bos[i]);
+				bos[i] = sde_bo;
+			}
 		}
 	}
 

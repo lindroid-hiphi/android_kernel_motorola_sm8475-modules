@@ -9137,7 +9137,15 @@ int dsi_display_prepare(struct dsi_display *display)
 {
 	int rc = 0;
 	struct dsi_display_mode *mode;
-	struct dsi_display_ctrl *ctrl = &display->ctrl[0];
+	struct dsi_display_ctrl *ctrl;
+
+	if (!display) {
+		DSI_ERR("Invalid params\n");
+		return -EINVAL;
+	}
+	if (display->ctrl[display->clk_master_idx].power_state == DSI_CTRL_POWER_VREG_ON)
+		return 0;
+	ctrl = &display->ctrl[0];
 
 	if (!display) {
 		DSI_ERR("Invalid params\n");
@@ -9724,6 +9732,9 @@ int dsi_display_enable(struct dsi_display *display)
 	int rc = 0;
 	struct dsi_display_mode *mode;
 
+	if (display && display->enabled)
+		return 0;
+
 	if (!display || !display->panel) {
 		DSI_ERR("Invalid params\n");
 		return -EINVAL;
@@ -9950,6 +9961,7 @@ error:
 int dsi_display_disable(struct dsi_display *display)
 {
 	int rc = 0;
+	if (display && !display->enabled) return 0;
 
 	if (!display) {
 		DSI_ERR("Invalid params\n");
@@ -10129,6 +10141,7 @@ end:
 int dsi_display_unprepare(struct dsi_display *display)
 {
 	int rc = 0;
+	if (display && display->ctrl[display->clk_master_idx].power_state == DSI_CTRL_POWER_VREG_OFF) return 0;
 
 	if (!display) {
 		DSI_ERR("Invalid params\n");

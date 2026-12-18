@@ -57,6 +57,7 @@
 #include "sde_reg_dma.h"
 #include "sde_connector.h"
 #include "sde_vm.h"
+extern bool drm_lindroid_container_owns_card0(struct drm_device *dev);
 
 #include <linux/qcom_scm.h>
 #include <linux/qcom-iommu-util.h>
@@ -3175,6 +3176,7 @@ static int sde_kms_atomic_check(struct msm_kms *kms,
 	}
 
 	ret = drm_atomic_helper_check(dev, state);
+	if (drm_lindroid_container_owns_card0(dev)) pr_emerg("sde_kms_chk: helper_check ret=%d\n", ret);
 	if (ret)
 		goto vm_clean_up;
 	/*
@@ -3190,6 +3192,7 @@ static int sde_kms_atomic_check(struct msm_kms *kms,
 
 
 	ret = sde_kms_check_cwb_concurreny(kms, state);
+	if (drm_lindroid_container_owns_card0(dev)) pr_emerg("sde_kms_chk: cwb ret=%d\n", ret);
 	if (ret)
 		goto vm_clean_up;
 
@@ -3198,6 +3201,8 @@ static int sde_kms_atomic_check(struct msm_kms *kms,
 vm_clean_up:
 	sde_kms_vm_res_release(kms, state);
 end:
+	if (dev && drm_lindroid_container_owns_card0(dev))
+		pr_emerg("sde_kms_chk: final ret=%d\n", ret);
 	SDE_ATRACE_END("atomic_check");
 	return ret;
 }
