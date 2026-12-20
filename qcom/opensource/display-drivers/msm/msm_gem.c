@@ -446,9 +446,9 @@ static int msm_gem_get_iova_locked(struct drm_gem_object *obj,
 		static bool gi_once;
 		bool trace_gi = (obj && obj->dev && drm_lindroid_container_owns_card0(obj->dev) && !gi_once);
 
-		if (trace_gi) { gi_once = true; pr_emerg("msm_gi: 1 before get_aspace_dev\n"); msleep(200); }
+		if (trace_gi) { gi_once = true; pr_emerg("msm_gi: 1 before get_aspace_dev\n"); }
 		dev = msm_gem_get_aspace_device(aspace);
-		if (trace_gi) { pr_emerg("msm_gi: 2 dev=%p attach=%p sgt=%p\n", dev, obj->import_attach, msm_obj->sgt); msleep(200); }
+		if (trace_gi) { pr_emerg("msm_gi: 2 dev=%p attach=%p sgt=%p\n", dev, obj->import_attach, msm_obj->sgt); }
 		if ((dev && obj->import_attach) &&
 				((dev != obj->import_attach->dev) ||
 				msm_obj->obj_dirty)) {
@@ -517,11 +517,11 @@ static int msm_gem_get_iova_locked(struct drm_gem_object *obj,
 			goto fail;
 		}
 
-		if (trace_gi) { pr_emerg("msm_gi: 3 before map_vma aspace=%p ops=%p\n", aspace, aspace ? aspace->ops : NULL); msleep(200); }
+		if (trace_gi) { pr_emerg("msm_gi: 3 before map_vma aspace=%p ops=%p\n", aspace, aspace ? aspace->ops : NULL); }
 		ret = msm_gem_map_vma(aspace, vma, msm_obj->sgt,
 				obj->size >> PAGE_SHIFT,
 				msm_obj->flags);
-		if (trace_gi) { pr_emerg("msm_gi: 4 after map_vma ret=%d iova=0x%llx\n", ret, vma->iova); msleep(200); }
+		if (trace_gi) { pr_emerg("msm_gi: 4 after map_vma ret=%d iova=0x%llx\n", ret, vma->iova); }
 		if (ret)
 			goto fail;
 	}
@@ -1324,8 +1324,7 @@ struct drm_gem_object *msm_gem_import(struct drm_device *dev,
 	ret = dma_buf_get_flags(dmabuf, &flags);
 	if (ret) {
 		DRM_ERROR("dma_buf_get_flags failure, err=%d\n", ret);
-	} else if ((flags & ION_FLAG_CACHED) == 0 &&
-		   !drm_lindroid_container_owns_card0(dev)) {
+	} else if ((flags & ION_FLAG_CACHED) == 0) {
 		DRM_DEBUG("Buffer is uncached type\n");
 		msm_obj->flags |= MSM_BO_SKIPSYNC;
 	}

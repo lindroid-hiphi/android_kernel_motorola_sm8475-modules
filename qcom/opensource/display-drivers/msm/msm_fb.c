@@ -1,3 +1,4 @@
+#include <asm/cacheflush.h>
 #include <linux/delay.h>
 /*
  * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
@@ -28,6 +29,7 @@
 #include "msm_kms.h"
 #include "msm_gem.h"
 #include "msm_mmu.h"
+extern bool drm_lindroid_container_owns_card0(struct drm_device *dev);
 
 struct msm_framebuffer {
 	struct drm_framebuffer base;
@@ -121,7 +123,7 @@ int msm_framebuffer_prepare(struct drm_framebuffer *fb,
 		{
 			extern bool drm_lindroid_container_owns_card0(struct drm_device *dev);
 			static bool fb_traced;
-			bool trace_fb = (fb && fb->dev && drm_lindroid_container_owns_card0(fb->dev) && !fb_traced);
+			bool trace_fb = (fb && fb->dev && drm_lindroid_container_owns_card0(fb->dev));
 			if (trace_fb) { fb_traced = true; pr_emerg("msm_fb: before_get_iova fb=%u obj=%p aspace=%p\n", fb->base.id, fb->obj[i], aspace); msleep(200); }
 			ret = msm_gem_get_iova(fb->obj[i], aspace, &iova);
 			if (trace_fb) { pr_emerg("msm_fb: prepare fb=%u plane=%d iova=0x%llx ret=%d\n", fb->base.id, i, iova, ret); msleep(200); }
@@ -214,7 +216,14 @@ struct drm_framebuffer *msm_framebuffer_create(struct drm_device *dev,
 	struct drm_framebuffer *fb;
 	int ret, i, n = info->num_planes;
 
-	pr_emerg("msm_sde: fb_create %ux%u fmt=%4.4s mod=0x%llx\n", mode_cmd->width, mode_cmd->height, (char *)&mode_cmd->pixel_format, mode_cmd->modifier[0]);
+	{
+		extern bool drm_lindroid_container_owns_card0(struct drm_device *dev);
+		static bool fc_once;
+		if (dev && drm_lindroid_container_owns_card0(dev)) {
+			fc_once = true;
+			pr_emerg("msm_sde: fb_create %ux%u fmt=%4.4s mod=0x%llx\n", mode_cmd->width, mode_cmd->height, (char *)&mode_cmd->pixel_format, mode_cmd->modifier[0]); msleep(200);
+		}
+	}
 
 	for (i = 0; i < n; i++) {
 		bos[i] = drm_gem_object_lookup(file, mode_cmd->handles[i]);
@@ -287,7 +296,17 @@ struct drm_framebuffer *msm_framebuffer_create(struct drm_device *dev,
 					goto out_unref;
 				}
 				sde_bo->import_attach = attach;
-				pr_emerg("msm_fb: imported sde_bo=%p plane=%d size=%zu\n", sde_bo, i, sde_bo->size);
+				{
+					int pg;
+					for (pg = 0; pg < npages; pg++) {
+						unsigned long addr = (unsigned long)page_address(to_msm_bo(sde_bo)->pages[pg]);
+						unsigned long end = addr + PAGE_SIZE;
+						for (; addr < end; addr += 64)
+							asm volatile("dc civac, %0" : : "r"(addr) : "memory");
+					}
+					asm volatile("dsb sy" : : : "memory");
+				}
+				if (drm_lindroid_container_owns_card0(dev)) { pr_emerg("msm_fb: imported sde_bo=%p plane=%d size=%zu\n", sde_bo, i, sde_bo->size); msleep(200); }
 				drm_gem_object_put(bos[i]);
 				bos[i] = sde_bo;
 			}

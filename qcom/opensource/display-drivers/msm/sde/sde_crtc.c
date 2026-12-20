@@ -3718,7 +3718,7 @@ static void sde_crtc_atomic_begin(struct drm_crtc *crtc,
 
 	if (drm_lindroid_container_owns_card0(crtc->dev)) {
 		static bool en_once;
-		if (!en_once) { en_once = true; pr_emerg("sde_crtc: enable crtc=%d\n", crtc->base.id); msleep(200); }
+		if (!en_once) { en_once = true; pr_emerg("sde_crtc: enable crtc=%d\n", crtc->base.id); }
 	}
 	if (!sde_crtc->num_mixers) {
 		_sde_crtc_setup_mixers(crtc);
@@ -4179,8 +4179,7 @@ void sde_crtc_commit_kickoff(struct drm_crtc *crtc,
 	idle_pc_state = sde_crtc_get_property(cstate, CRTC_PROP_IDLE_PC_STATE);
 
 	if (drm_lindroid_container_owns_card0(dev)) {
-		static bool ko_once;
-		if (!ko_once) { ko_once = true; pr_emerg("sde_crtc: kickoff crtc=%d mixers=%d\n", crtc->base.id, sde_crtc->num_mixers); msleep(200); }
+		pr_emerg("sde_crtc: kickoff crtc=%d mixers=%d\n", crtc->base.id, sde_crtc->num_mixers); msleep(200);
 	}
 	sde_crtc->kickoff_in_progress = true;
 	list_for_each_entry(encoder, &dev->mode_config.encoder_list, head) {
@@ -5678,7 +5677,7 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
 
 	_sde_crtc_setup_is_ppsplit(state);
 	_sde_crtc_setup_lm_bounds(crtc, state);
-	if (drm_lindroid_container_owns_card0(dev)) pr_emerg("sde_chk: 1 pstates\n");
+	{ static bool chk1; if (drm_lindroid_container_owns_card0(dev) && !chk1) { chk1 = true; pr_emerg("sde_chk: 1 pstates\n"); } }
 
 	rc = _sde_crtc_atomic_check_pstates(crtc, state, pstates,
 			multirect_plane);
@@ -5686,7 +5685,7 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
 		SDE_ERROR("crtc%d failed pstate check %d\n", crtc->base.id, rc);
 		goto end;
 	}
-	if (drm_lindroid_container_owns_card0(dev)) pr_emerg("sde_chk: 2 perf\n");
+	{ static bool chk2; if (drm_lindroid_container_owns_card0(dev) && !chk2) { chk2 = true; pr_emerg("sde_chk: 2 perf\n"); } }
 
 	rc = sde_core_perf_crtc_check(crtc, state);
 	if (rc) {
@@ -5694,14 +5693,14 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
 				crtc->base.id, rc);
 		goto end;
 	}
-	if (drm_lindroid_container_owns_card0(dev)) pr_emerg("sde_chk: 3 rois\n");
+	{ static bool chk3; if (drm_lindroid_container_owns_card0(dev) && !chk3) { chk3 = true; pr_emerg("sde_chk: 3 rois\n"); } }
 
 	rc = _sde_crtc_check_rois(crtc, state);
 	if (rc) {
 		SDE_ERROR("crtc%d failed roi check %d\n", crtc->base.id, rc);
 		goto end;
 	}
-	if (drm_lindroid_container_owns_card0(dev)) pr_emerg("sde_chk: 4 cp\n");
+	{ static bool chk4; if (drm_lindroid_container_owns_card0(dev) && !chk4) { chk4 = true; pr_emerg("sde_chk: 4 cp\n"); } }
 
 	rc = sde_cp_crtc_check_properties(crtc, state);
 	if (rc) {
@@ -5710,7 +5709,7 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
 		goto end;
 	}
 end:
-	if (drm_lindroid_container_owns_card0(dev)) pr_emerg("sde_chk: 5 done rc=%d\n", rc);
+	{ static bool chk5; if (drm_lindroid_container_owns_card0(dev) && !chk5) { chk5 = true; pr_emerg("sde_chk: 5 done rc=%d\n", rc); } }
 	kfree(pstates);
 	kfree(multirect_plane);
 	return rc;

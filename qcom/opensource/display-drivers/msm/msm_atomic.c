@@ -576,14 +576,23 @@ static void complete_commit(struct msm_commit *c)
 	struct msm_kms *kms = priv->kms;
 
 	if (drm_lindroid_container_owns_card0(dev)) {
-		static bool cc0_once;
-		if (!cc0_once) { cc0_once = true; pr_emerg("msm_cc: 0 before_wait_fences\n"); msleep(200); }
+		struct drm_plane *plane;
+		struct drm_plane_state *new_pstate;
+		int i;
+		pr_emerg("msm_cc: 0 before_wait_fences (container fast-path)\n"); msleep(200);
+		for_each_new_plane_in_state(state, plane, new_pstate, i) {
+			if (new_pstate->fence) {
+				dma_fence_put(new_pstate->fence);
+				new_pstate->fence = NULL;
+			}
+		}
+	} else {
+		drm_atomic_helper_wait_for_fences(dev, state, false);
 	}
-	drm_atomic_helper_wait_for_fences(dev, state, false);
 
 	{
 		static bool cc_traced;
-		bool trace_cc = drm_lindroid_container_owns_card0(dev) && !cc_traced;
+		bool trace_cc = drm_lindroid_container_owns_card0(dev);
 		if (trace_cc) { cc_traced = true; pr_emerg("msm_cc: 1 prepare_commit\n"); msleep(200); }
 		kms->funcs->prepare_commit(kms, state);
 
@@ -614,7 +623,7 @@ static void complete_commit(struct msm_commit *c)
 	 */
 
 	msm_atomic_wait_for_commit_done(dev, state);
-	if (drm_lindroid_container_owns_card0(dev)) { pr_emerg("msm_cc: 6 after_wait_done\n"); }
+	if (drm_lindroid_container_owns_card0(dev)) { pr_emerg("msm_cc: 6 after_wait_done\n"); msleep(200); }
 
 	drm_atomic_helper_cleanup_planes(dev, state);
 
@@ -754,7 +763,7 @@ int msm_atomic_commit(struct drm_device *dev,
 	SDE_ATRACE_BEGIN("atomic_commit");
 	{
 		static bool ac_traced;
-		bool trace_ac = drm_lindroid_container_owns_card0(dev) && !ac_traced;
+		bool trace_ac = drm_lindroid_container_owns_card0(dev);
 		if (trace_ac) { ac_traced = true; pr_emerg("msm_ac: 1 prepare_planes\n"); msleep(200); }
 		ret = drm_atomic_helper_prepare_planes(dev, state);
 		if (trace_ac) { pr_emerg("msm_ac: 2 after_prepare ret=%d\n", ret); msleep(200); }
@@ -866,7 +875,7 @@ retry:
 
 	if (drm_lindroid_container_owns_card0(dev)) {
 		static bool disp_once;
-		if (!disp_once) { disp_once = true; pr_emerg("msm_ac: 5 before_dispatch\n"); msleep(200); }
+		if (1) { disp_once = true; pr_emerg("msm_ac: 5 before_dispatch\n"); msleep(200); }
 	}
 	drm_atomic_state_get(state);
 	msm_atomic_commit_dispatch(dev, state, c);

@@ -3094,10 +3094,6 @@ static void sde_encoder_virt_enable(struct drm_encoder *drm_enc)
 
 	cur_mode = &sde_enc->base.crtc->state->adjusted_mode;
 
-	if (drm_enc && drm_enc->dev && drm_lindroid_container_owns_card0(drm_enc->dev)) {
-		pr_emerg("sde_enc: virt_enable kept live\n");
-		return;
-	}
 	SDE_DEBUG_ENC(sde_enc, "\n");
 	SDE_EVT32(DRMID(drm_enc), cur_mode->hdisplay, cur_mode->vdisplay);
 
@@ -3214,10 +3210,6 @@ static void sde_encoder_virt_disable(struct drm_encoder *drm_enc)
 		return;
 	}
 	sde_conn = to_sde_connector(sde_enc->cur_master->connector);
-	if (drm_enc && drm_enc->dev && drm_lindroid_container_owns_card0(drm_enc->dev)) {
-		pr_emerg("sde_enc: virt_disable kept live\n");
-		return;
-	}
 	SDE_DEBUG_ENC(sde_enc, "\n");
 
 	sde_kms = sde_encoder_get_kms(&sde_enc->base);

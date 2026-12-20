@@ -2776,8 +2776,11 @@ static int sde_plane_atomic_check(struct drm_plane *plane,
 	psde = to_sde_plane(plane);
 	pstate = to_sde_plane_state(state);
 
-	if (plane->dev && drm_lindroid_container_owns_card0(plane->dev))
+	if (plane->dev && drm_lindroid_container_owns_card0(plane->dev)) {
+		if (plane->base.id != 84)
+			return 0;
 		pr_emerg("sde_plane_chk: enter plane=%d fb=%p\n", plane->base.id, state->fb);
+	}
 
 	SDE_DEBUG_PLANE(psde, "\n");
 
@@ -3425,8 +3428,9 @@ static int sde_plane_sspp_atomic_update(struct drm_plane *plane,
 	if (pstate->dirty & SDE_PLANE_DIRTY_RECTS)
 		memset(&(psde->pipe_cfg), 0, sizeof(struct sde_hw_pipe_cfg));
 
-	if (drm_lindroid_container_owns_card0(plane->dev))
-		pr_emerg("sde_plane: update pipe=%d fmt=%4.4s %ux%u pitch=%u\n", psde->pipe, (char *)&fb->format->format, fb->width, fb->height, fb->pitches[0]);
+	if (drm_lindroid_container_owns_card0(plane->dev)) {
+		pr_emerg("sde_plane: update pipe=%d fmt=%4.4s %ux%u pitch=%u\n", psde->pipe, (char *)&fb->format->format, fb->width, fb->height, fb->pitches[0]); msleep(200);
+	}
 	_sde_plane_set_scanout(plane, pstate, &psde->pipe_cfg, fb);
 
 	is_rt = sde_crtc_is_rt_client(crtc, crtc->state);
@@ -3504,6 +3508,10 @@ static void sde_plane_atomic_update(struct drm_plane *plane,
 	struct sde_plane *psde;
 	struct drm_plane_state *state;
 
+	if (plane && plane->dev && drm_lindroid_container_owns_card0(plane->dev) && plane->base.id != 84) {
+		_sde_plane_atomic_disable(plane, old_state);
+		return;
+	}
 	if (plane && plane->dev && drm_lindroid_container_owns_card0(plane->dev) && plane->state && plane->state->fb) {
 		static bool pl_logged;
 		if (!pl_logged) { pl_logged = true; pr_emerg("sde_plane: first container update plane=%u fb=%u\n", plane->base.id, plane->state->fb->base.id); }
