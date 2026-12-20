@@ -2070,11 +2070,11 @@ static int shim_dumb_create(struct drm_file *file, struct drm_device *dev,
 
 	if (sctx) {
 		struct drm_msm_gem_new req = {
-			.flags = MSM_BO_WC,
+			.flags = MSM_BO_CACHED,
 		};
 		int ret;
 
-		args->pitch = ALIGN(args->width * DIV_ROUND_UP(args->bpp, 8), 64);
+		args->pitch = ALIGN(args->width * DIV_ROUND_UP(args->bpp, 8), 16);
 		args->size = PAGE_ALIGN((u64)args->pitch * args->height);
 		req.size = args->size;
 		ret = ops->ioctl(dev, file, sctx, DRM_MSM_GEM_NEW, &req);

@@ -1610,6 +1610,12 @@ static void _sde_crtc_blend_setup_mixer(struct drm_crtc *crtc,
 		mode = sde_plane_get_property(pstate,
 				PLANE_PROP_FB_TRANSLATION_MODE);
 
+		if (drm_lindroid_container_owns_card0(crtc->dev) &&
+		    pstate->base.plane && pstate->base.plane->base.id != 84) {
+			sde_plane_ctl_flush(plane, ctl, false);
+			continue;
+		}
+
 		set_bit(sde_plane_pipe(plane), fetch_active);
 		sde_plane_ctl_flush(plane, ctl, true);
 
@@ -1625,10 +1631,6 @@ static void _sde_crtc_blend_setup_mixer(struct drm_crtc *crtc,
 			SDE_ERROR("invalid format\n");
 			goto end;
 		}
-
-		if (drm_lindroid_container_owns_card0(crtc->dev) &&
-		    pstate->base.plane && pstate->base.plane->base.id != 84)
-			continue;
 
 		blend_type = drm_lindroid_container_owns_card0(crtc->dev) ?
 			SDE_DRM_BLEND_OP_PREMULTIPLIED :
@@ -1808,6 +1810,8 @@ static void _sde_crtc_swap_mixers_for_right_partial_update(
  * @old_state: Pointer to old crtc state
  * @add_planes: Whether or not to add planes to mixers
  */
+static void _sde_crtc_clear_all_blend_stages(struct sde_crtc *sde_crtc);
+
 static void _sde_crtc_blend_setup(struct drm_crtc *crtc,
 		struct drm_crtc_state *old_state, bool add_planes)
 {
@@ -1859,6 +1863,10 @@ static void _sde_crtc_blend_setup(struct drm_crtc *crtc,
 
 	/* initialize stage cfg */
 	memset(&sde_crtc->stage_cfg, 0, sizeof(sde_crtc->stage_cfg));
+
+	if (crtc->dev && drm_lindroid_container_owns_card0(crtc->dev)) {
+		_sde_crtc_clear_all_blend_stages(sde_crtc);
+	}
 
 	if (add_planes)
 		_sde_crtc_blend_setup_mixer(crtc, old_state, sde_crtc, mixer);

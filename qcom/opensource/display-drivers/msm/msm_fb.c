@@ -302,7 +302,7 @@ struct drm_framebuffer *msm_framebuffer_create(struct drm_device *dev,
 						unsigned long addr = (unsigned long)page_address(to_msm_bo(sde_bo)->pages[pg]);
 						unsigned long end = addr + PAGE_SIZE;
 						for (; addr < end; addr += 64)
-							asm volatile("dc civac, %0" : : "r"(addr) : "memory");
+							asm volatile("dc cvac, %0" : : "r"(addr) : "memory");
 					}
 					asm volatile("dsb sy" : : : "memory");
 				}
