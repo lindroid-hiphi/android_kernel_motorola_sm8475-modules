@@ -460,6 +460,8 @@ static void sde_hw_sspp_setup_format(struct sde_hw_pipe *ctx,
 		src_format |= (fmt->fetch_mode & 3) << 30; /*FRAME_FORMAT */
 
 		sde_hw_sspp_setup_ubwc(ctx, c, fmt, const_alpha_en, const_color_en, rect_mode);
+	} else {
+		SDE_REG_WRITE(c, SSPP_UBWC_STATIC_CTRL, 0);
 	}
 
 	opmode |= MDSS_MDP_OP_PE_OVERRIDE;

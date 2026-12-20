@@ -1358,6 +1358,9 @@ static void _sde_plane_setup_scaler(struct sde_plane *psde,
 	chroma_subsmpl_h = psde->pipe_cfg.horz_decimation ? 1 : info->hsub;
 	chroma_subsmpl_v = psde->pipe_cfg.vert_decimation ? 1 : info->vsub;
 
+	if (psde->base.dev && drm_lindroid_container_owns_card0(psde->base.dev))
+		pstate->scaler_check_state = SDE_PLANE_SCLCHECK_NONE;
+
 	/* update scaler */
 	if (psde->features & BIT(SDE_SSPP_SCALER_QSEED3) ||
 			(psde->features & BIT(SDE_SSPP_SCALER_QSEED3LITE))) {
@@ -3422,7 +3425,8 @@ static int sde_plane_sspp_atomic_update(struct drm_plane *plane,
 								old_state);
 
 	/* re-program the output rects always if partial update roi changed */
-	if (sde_crtc_is_crtc_roi_dirty(crtc->state))
+	if (sde_crtc_is_crtc_roi_dirty(crtc->state) ||
+	    (plane->dev && drm_lindroid_container_owns_card0(plane->dev)))
 		pstate->dirty |= SDE_PLANE_DIRTY_RECTS;
 
 	if (pstate->dirty & SDE_PLANE_DIRTY_RECTS)

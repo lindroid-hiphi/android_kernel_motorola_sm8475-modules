@@ -2074,7 +2074,7 @@ static int shim_dumb_create(struct drm_file *file, struct drm_device *dev,
 		};
 		int ret;
 
-		args->pitch = ALIGN(args->width * DIV_ROUND_UP(args->bpp, 8), 16);
+		args->pitch = ALIGN(args->width * DIV_ROUND_UP(args->bpp, 8), 64);
 		args->size = PAGE_ALIGN((u64)args->pitch * args->height);
 		req.size = args->size;
 		ret = ops->ioctl(dev, file, sctx, DRM_MSM_GEM_NEW, &req);
