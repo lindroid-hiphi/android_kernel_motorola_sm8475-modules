@@ -1,3 +1,7 @@
+extern int lindroid_trace_delay_ms;
+extern int lindroid_debug_log;
+#define LINDROID_LOG(fmt, ...) do { if (unlikely(lindroid_debug_log)) pr_emerg(fmt, ##__VA_ARGS__); } while (0)
+#define LINDROID_DELAY() do { if (unlikely(lindroid_trace_delay_ms > 0)) msleep(lindroid_trace_delay_ms); } while (0)
 #include <linux/types.h>
 /*
  * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
@@ -621,8 +625,7 @@ static void _sde_crtc_setup_blend_cfg(struct sde_crtc_mixer *mixer,
 	    drm_lindroid_container_owns_card0(plane_state->crtc->dev)) {
 		fg_alpha = 0xFF;
 		bg_alpha = 0x00;
-		blend_type = format->alpha_enable ?
-			SDE_DRM_BLEND_OP_PREMULTIPLIED : SDE_DRM_BLEND_OP_OPAQUE;
+		blend_type = SDE_DRM_BLEND_OP_OPAQUE;
 	}
 
 	SDE_DEBUG("blend type:0x%x blend alpha:0x%x bg_alpha:0x%x\n",
@@ -1532,7 +1535,7 @@ static void _sde_crtc_setup_blend_cfg_by_stage(struct sde_crtc_mixer *mixer,
 
 	for (i = cnt - 1; i >= 0; i--) {
 		blend_type = (pstates[i].sde_pstate->base.crtc && drm_lindroid_container_owns_card0(pstates[i].sde_pstate->base.crtc->dev)) ?
-			SDE_DRM_BLEND_OP_PREMULTIPLIED :
+			SDE_DRM_BLEND_OP_OPAQUE :
 			sde_plane_get_property(pstates[i].sde_pstate,
 				PLANE_PROP_BLEND_OP);
 		/* stage has already been programmed or BLEND_OP_SKIP type */
@@ -1633,7 +1636,7 @@ static void _sde_crtc_blend_setup_mixer(struct drm_crtc *crtc,
 		}
 
 		blend_type = drm_lindroid_container_owns_card0(crtc->dev) ?
-			SDE_DRM_BLEND_OP_PREMULTIPLIED :
+			SDE_DRM_BLEND_OP_OPAQUE :
 			sde_plane_get_property(pstate,
 					PLANE_PROP_BLEND_OP);
 
@@ -3726,7 +3729,7 @@ static void sde_crtc_atomic_begin(struct drm_crtc *crtc,
 
 	if (drm_lindroid_container_owns_card0(crtc->dev)) {
 		static bool en_once;
-		if (!en_once) { en_once = true; pr_emerg("sde_crtc: enable crtc=%d\n", crtc->base.id); }
+		if (!en_once) { en_once = true; LINDROID_LOG("sde_crtc: enable crtc=%d\n", crtc->base.id); }
 	}
 	if (!sde_crtc->num_mixers) {
 		_sde_crtc_setup_mixers(crtc);
@@ -4187,7 +4190,7 @@ void sde_crtc_commit_kickoff(struct drm_crtc *crtc,
 	idle_pc_state = sde_crtc_get_property(cstate, CRTC_PROP_IDLE_PC_STATE);
 
 	if (drm_lindroid_container_owns_card0(dev)) {
-		pr_emerg("sde_crtc: kickoff crtc=%d mixers=%d\n", crtc->base.id, sde_crtc->num_mixers); msleep(200);
+		LINDROID_LOG("sde_crtc: kickoff crtc=%d mixers=%d\n", crtc->base.id, sde_crtc->num_mixers); LINDROID_DELAY();
 	}
 	sde_crtc->kickoff_in_progress = true;
 	list_for_each_entry(encoder, &dev->mode_config.encoder_list, head) {
@@ -5685,7 +5688,7 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
 
 	_sde_crtc_setup_is_ppsplit(state);
 	_sde_crtc_setup_lm_bounds(crtc, state);
-	{ static bool chk1; if (drm_lindroid_container_owns_card0(dev) && !chk1) { chk1 = true; pr_emerg("sde_chk: 1 pstates\n"); } }
+	{ static bool chk1; if (drm_lindroid_container_owns_card0(dev) && !chk1) { chk1 = true; LINDROID_LOG("sde_chk: 1 pstates\n"); } }
 
 	rc = _sde_crtc_atomic_check_pstates(crtc, state, pstates,
 			multirect_plane);
@@ -5693,7 +5696,7 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
 		SDE_ERROR("crtc%d failed pstate check %d\n", crtc->base.id, rc);
 		goto end;
 	}
-	{ static bool chk2; if (drm_lindroid_container_owns_card0(dev) && !chk2) { chk2 = true; pr_emerg("sde_chk: 2 perf\n"); } }
+	{ static bool chk2; if (drm_lindroid_container_owns_card0(dev) && !chk2) { chk2 = true; LINDROID_LOG("sde_chk: 2 perf\n"); } }
 
 	rc = sde_core_perf_crtc_check(crtc, state);
 	if (rc) {
@@ -5701,14 +5704,14 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
 				crtc->base.id, rc);
 		goto end;
 	}
-	{ static bool chk3; if (drm_lindroid_container_owns_card0(dev) && !chk3) { chk3 = true; pr_emerg("sde_chk: 3 rois\n"); } }
+	{ static bool chk3; if (drm_lindroid_container_owns_card0(dev) && !chk3) { chk3 = true; LINDROID_LOG("sde_chk: 3 rois\n"); } }
 
 	rc = _sde_crtc_check_rois(crtc, state);
 	if (rc) {
 		SDE_ERROR("crtc%d failed roi check %d\n", crtc->base.id, rc);
 		goto end;
 	}
-	{ static bool chk4; if (drm_lindroid_container_owns_card0(dev) && !chk4) { chk4 = true; pr_emerg("sde_chk: 4 cp\n"); } }
+	{ static bool chk4; if (drm_lindroid_container_owns_card0(dev) && !chk4) { chk4 = true; LINDROID_LOG("sde_chk: 4 cp\n"); } }
 
 	rc = sde_cp_crtc_check_properties(crtc, state);
 	if (rc) {
@@ -5717,7 +5720,7 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
 		goto end;
 	}
 end:
-	{ static bool chk5; if (drm_lindroid_container_owns_card0(dev) && !chk5) { chk5 = true; pr_emerg("sde_chk: 5 done rc=%d\n", rc); } }
+	{ static bool chk5; if (drm_lindroid_container_owns_card0(dev) && !chk5) { chk5 = true; LINDROID_LOG("sde_chk: 5 done rc=%d\n", rc); } }
 	kfree(pstates);
 	kfree(multirect_plane);
 	return rc;

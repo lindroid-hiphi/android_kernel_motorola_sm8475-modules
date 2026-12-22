@@ -1,3 +1,7 @@
+extern int lindroid_trace_delay_ms;
+extern int lindroid_debug_log;
+#define LINDROID_LOG(fmt, ...) do { if (unlikely(lindroid_debug_log)) pr_emerg(fmt, ##__VA_ARGS__); } while (0)
+#define LINDROID_DELAY() do { if (unlikely(lindroid_trace_delay_ms > 0)) msleep(lindroid_trace_delay_ms); } while (0)
 #include <linux/delay.h>
 /*
  * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
@@ -446,9 +450,9 @@ static int msm_gem_get_iova_locked(struct drm_gem_object *obj,
 		static bool gi_once;
 		bool trace_gi = (obj && obj->dev && drm_lindroid_container_owns_card0(obj->dev) && !gi_once);
 
-		if (trace_gi) { gi_once = true; pr_emerg("msm_gi: 1 before get_aspace_dev\n"); }
+		if (trace_gi) { gi_once = true; LINDROID_LOG("msm_gi: 1 before get_aspace_dev\n"); }
 		dev = msm_gem_get_aspace_device(aspace);
-		if (trace_gi) { pr_emerg("msm_gi: 2 dev=%p attach=%p sgt=%p\n", dev, obj->import_attach, msm_obj->sgt); }
+		if (trace_gi) { LINDROID_LOG("msm_gi: 2 dev=%p attach=%p sgt=%p\n", dev, obj->import_attach, msm_obj->sgt); }
 		if ((dev && obj->import_attach) &&
 				((dev != obj->import_attach->dev) ||
 				msm_obj->obj_dirty)) {
@@ -517,11 +521,11 @@ static int msm_gem_get_iova_locked(struct drm_gem_object *obj,
 			goto fail;
 		}
 
-		if (trace_gi) { pr_emerg("msm_gi: 3 before map_vma aspace=%p ops=%p\n", aspace, aspace ? aspace->ops : NULL); }
+		if (trace_gi) { LINDROID_LOG("msm_gi: 3 before map_vma aspace=%p ops=%p\n", aspace, aspace ? aspace->ops : NULL); }
 		ret = msm_gem_map_vma(aspace, vma, msm_obj->sgt,
 				obj->size >> PAGE_SHIFT,
 				msm_obj->flags);
-		if (trace_gi) { pr_emerg("msm_gi: 4 after map_vma ret=%d iova=0x%llx\n", ret, vma->iova); }
+		if (trace_gi) { LINDROID_LOG("msm_gi: 4 after map_vma ret=%d iova=0x%llx\n", ret, vma->iova); }
 		if (ret)
 			goto fail;
 	}

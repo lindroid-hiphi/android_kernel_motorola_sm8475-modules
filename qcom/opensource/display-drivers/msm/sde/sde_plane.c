@@ -18,6 +18,11 @@
  */
 
 #define pr_fmt(fmt)	"[drm:%s:%d] " fmt, __func__, __LINE__
+extern int lindroid_trace_delay_ms;
+extern int lindroid_debug_log;
+#define LINDROID_LOG(fmt, ...) do { if (unlikely(lindroid_debug_log)) pr_emerg(fmt, ##__VA_ARGS__); } while (0)
+#define LINDROID_DELAY() do { if (unlikely(lindroid_trace_delay_ms > 0)) msleep(lindroid_trace_delay_ms); } while (0)
+#include <linux/delay.h>
 
 #include <linux/debugfs.h>
 #include <linux/dma-buf.h>
@@ -2782,7 +2787,7 @@ static int sde_plane_atomic_check(struct drm_plane *plane,
 	if (plane->dev && drm_lindroid_container_owns_card0(plane->dev)) {
 		if (plane->base.id != 84)
 			return 0;
-		pr_emerg("sde_plane_chk: enter plane=%d fb=%p\n", plane->base.id, state->fb);
+		LINDROID_LOG("sde_plane_chk: enter plane=%d fb=%p\n", plane->base.id, state->fb);
 	}
 
 	SDE_DEBUG_PLANE(psde, "\n");
@@ -2795,7 +2800,7 @@ static int sde_plane_atomic_check(struct drm_plane *plane,
 
 exit:
 	if (plane && plane->dev && drm_lindroid_container_owns_card0(plane->dev))
-		pr_emerg("sde_plane_chk: exit plane=%d ret=%d\n", plane->base.id, ret);
+		LINDROID_LOG("sde_plane_chk: exit plane=%d ret=%d\n", plane->base.id, ret);
 	return ret;
 }
 
@@ -3099,8 +3104,9 @@ static void _sde_plane_update_roi_config(struct drm_plane *plane,
 			(char *)&fmt->base.pixel_format,
 			SDE_FORMAT_IS_UBWC(fmt));
 
-	if (sde_plane_get_property(pstate, PLANE_PROP_SRC_CONFIG) &
-		BIT(SDE_DRM_DEINTERLACE)) {
+	if (!(plane->dev && drm_lindroid_container_owns_card0(plane->dev)) &&
+	    (sde_plane_get_property(pstate, PLANE_PROP_SRC_CONFIG) &
+		BIT(SDE_DRM_DEINTERLACE))) {
 		SDE_DEBUG_PLANE(psde, "deinterlace\n");
 		for (idx = 0; idx < SDE_MAX_PLANES; ++idx)
 			psde->pipe_cfg.layout.plane_pitch[idx] <<= 1;
@@ -3433,7 +3439,7 @@ static int sde_plane_sspp_atomic_update(struct drm_plane *plane,
 		memset(&(psde->pipe_cfg), 0, sizeof(struct sde_hw_pipe_cfg));
 
 	if (drm_lindroid_container_owns_card0(plane->dev)) {
-		pr_emerg("sde_plane: update pipe=%d fmt=%4.4s %ux%u pitch=%u\n", psde->pipe, (char *)&fb->format->format, fb->width, fb->height, fb->pitches[0]); msleep(200);
+		LINDROID_LOG("sde_plane: update pipe=%d fmt=%4.4s %ux%u pitch=%u\n", psde->pipe, (char *)&fb->format->format, fb->width, fb->height, fb->pitches[0]); LINDROID_DELAY();
 	}
 	_sde_plane_set_scanout(plane, pstate, &psde->pipe_cfg, fb);
 
@@ -3518,7 +3524,7 @@ static void sde_plane_atomic_update(struct drm_plane *plane,
 	}
 	if (plane && plane->dev && drm_lindroid_container_owns_card0(plane->dev) && plane->state && plane->state->fb) {
 		static bool pl_logged;
-		if (!pl_logged) { pl_logged = true; pr_emerg("sde_plane: first container update plane=%u fb=%u\n", plane->base.id, plane->state->fb->base.id); }
+		if (!pl_logged) { pl_logged = true; LINDROID_LOG("sde_plane: first container update plane=%u fb=%u\n", plane->base.id, plane->state->fb->base.id); }
 	}
 
 	if (!plane) {

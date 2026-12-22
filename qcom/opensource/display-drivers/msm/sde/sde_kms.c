@@ -18,6 +18,11 @@
  */
 
 #define pr_fmt(fmt)	"[drm:%s:%d] " fmt, __func__, __LINE__
+extern int lindroid_trace_delay_ms;
+extern int lindroid_debug_log;
+#define LINDROID_LOG(fmt, ...) do { if (unlikely(lindroid_debug_log)) pr_emerg(fmt, ##__VA_ARGS__); } while (0)
+#define LINDROID_DELAY() do { if (unlikely(lindroid_trace_delay_ms > 0)) msleep(lindroid_trace_delay_ms); } while (0)
+#include <linux/delay.h>
 
 #include <drm/drm_crtc.h>
 #include <drm/drm_fixed.h>
@@ -3176,7 +3181,7 @@ static int sde_kms_atomic_check(struct msm_kms *kms,
 	}
 
 	ret = drm_atomic_helper_check(dev, state);
-	if (drm_lindroid_container_owns_card0(dev)) pr_emerg("sde_kms_chk: helper_check ret=%d\n", ret);
+	if (drm_lindroid_container_owns_card0(dev)) LINDROID_LOG("sde_kms_chk: helper_check ret=%d\n", ret);
 	if (ret)
 		goto vm_clean_up;
 	/*
@@ -3192,7 +3197,7 @@ static int sde_kms_atomic_check(struct msm_kms *kms,
 
 
 	ret = sde_kms_check_cwb_concurreny(kms, state);
-	if (drm_lindroid_container_owns_card0(dev)) pr_emerg("sde_kms_chk: cwb ret=%d\n", ret);
+	if (drm_lindroid_container_owns_card0(dev)) LINDROID_LOG("sde_kms_chk: cwb ret=%d\n", ret);
 	if (ret)
 		goto vm_clean_up;
 
@@ -3202,7 +3207,7 @@ vm_clean_up:
 	sde_kms_vm_res_release(kms, state);
 end:
 	if (dev && drm_lindroid_container_owns_card0(dev))
-		pr_emerg("sde_kms_chk: final ret=%d\n", ret);
+		LINDROID_LOG("sde_kms_chk: final ret=%d\n", ret);
 	SDE_ATRACE_END("atomic_check");
 	return ret;
 }

@@ -1,3 +1,7 @@
+extern int lindroid_trace_delay_ms;
+extern int lindroid_debug_log;
+#define LINDROID_LOG(fmt, ...) do { if (unlikely(lindroid_debug_log)) pr_emerg(fmt, ##__VA_ARGS__); } while (0)
+#define LINDROID_DELAY() do { if (unlikely(lindroid_trace_delay_ms > 0)) msleep(lindroid_trace_delay_ms); } while (0)
 #include <asm/cacheflush.h>
 #include <linux/delay.h>
 /*
@@ -124,9 +128,9 @@ int msm_framebuffer_prepare(struct drm_framebuffer *fb,
 			extern bool drm_lindroid_container_owns_card0(struct drm_device *dev);
 			static bool fb_traced;
 			bool trace_fb = (fb && fb->dev && drm_lindroid_container_owns_card0(fb->dev));
-			if (trace_fb) { fb_traced = true; pr_emerg("msm_fb: before_get_iova fb=%u obj=%p aspace=%p\n", fb->base.id, fb->obj[i], aspace); msleep(200); }
+			if (trace_fb) { fb_traced = true; LINDROID_LOG("msm_fb: before_get_iova fb=%u obj=%p aspace=%p\n", fb->base.id, fb->obj[i], aspace); LINDROID_DELAY(); }
 			ret = msm_gem_get_iova(fb->obj[i], aspace, &iova);
-			if (trace_fb) { pr_emerg("msm_fb: prepare fb=%u plane=%d iova=0x%llx ret=%d\n", fb->base.id, i, iova, ret); msleep(200); }
+			if (trace_fb) { LINDROID_LOG("msm_fb: prepare fb=%u plane=%d iova=0x%llx ret=%d\n", fb->base.id, i, iova, ret); LINDROID_DELAY(); }
 		}
 			DBG("FB[%u]: iova[%d]: %08llx (%d)", fb->base.id, i, iova, ret);
 		if (ret)
@@ -221,7 +225,7 @@ struct drm_framebuffer *msm_framebuffer_create(struct drm_device *dev,
 		static bool fc_once;
 		if (dev && drm_lindroid_container_owns_card0(dev)) {
 			fc_once = true;
-			pr_emerg("msm_sde: fb_create %ux%u fmt=%4.4s mod=0x%llx\n", mode_cmd->width, mode_cmd->height, (char *)&mode_cmd->pixel_format, mode_cmd->modifier[0]); msleep(200);
+			LINDROID_LOG("msm_sde: fb_create %ux%u fmt=%4.4s mod=0x%llx\n", mode_cmd->width, mode_cmd->height, (char *)&mode_cmd->pixel_format, mode_cmd->modifier[0]); LINDROID_DELAY();
 		}
 	}
 
@@ -250,9 +254,11 @@ struct drm_framebuffer *msm_framebuffer_create(struct drm_device *dev,
 					msm_gem_smmu_address_space_get(dev, MSM_SMMU_DOMAIN_UNSECURE);
 				struct device *smmu_dev = (!IS_ERR_OR_NULL(aspace)) ?
 					msm_gem_get_aspace_device(aspace) : dev->dev;
-				struct dma_buf_attachment *attach = dma_buf_attach(dbuf, smmu_dev);
+				struct dma_buf_attachment *attach;
 				struct sg_table *sgt;
 				int npages;
+
+				attach = dma_buf_attach(dbuf, smmu_dev);
 
 				if (IS_ERR(attach)) {
 					dma_buf_put(dbuf);
@@ -306,7 +312,7 @@ struct drm_framebuffer *msm_framebuffer_create(struct drm_device *dev,
 					}
 					asm volatile("dsb sy" : : : "memory");
 				}
-				if (drm_lindroid_container_owns_card0(dev)) { pr_emerg("msm_fb: imported sde_bo=%p plane=%d size=%zu\n", sde_bo, i, sde_bo->size); msleep(200); }
+				if (drm_lindroid_container_owns_card0(dev)) { LINDROID_LOG("msm_fb: imported sde_bo=%p plane=%d size=%zu\n", sde_bo, i, sde_bo->size); LINDROID_DELAY(); }
 				drm_gem_object_put(bos[i]);
 				bos[i] = sde_bo;
 			}

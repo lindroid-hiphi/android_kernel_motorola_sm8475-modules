@@ -1,3 +1,8 @@
+extern int lindroid_trace_delay_ms;
+extern int lindroid_debug_log;
+#define LINDROID_LOG(fmt, ...) do { if (unlikely(lindroid_debug_log)) pr_emerg(fmt, ##__VA_ARGS__); } while (0)
+#define LINDROID_DELAY() do { if (unlikely(lindroid_trace_delay_ms > 0)) msleep(lindroid_trace_delay_ms); } while (0)
+#include <linux/delay.h>
 /*
  * Copyright (c) 2021-2022, 2024 Qualcomm Innovation Center, Inc. All rights reserved.
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
@@ -993,10 +998,10 @@ static void msm_lindroid_drain_display(struct drm_device *ddev)
 	if (!ddev || !ddev->dev_private)
 		return;
 	priv = ddev->dev_private;
-	pr_emerg("msm_drv: drain_display start pending=0x%x\n", priv->pending_crtcs);
+	LINDROID_LOG("msm_drv: drain_display start pending=0x%x\n", priv->pending_crtcs);
 	msm_wait_event_timeout(priv->pending_crtcs_event, !priv->pending_crtcs, 500, rc);
 	msm_atomic_flush_display_threads(priv);
-	pr_emerg("msm_drv: drain_display done rc=%d pending=0x%x\n", rc, priv->pending_crtcs);
+	LINDROID_LOG("msm_drv: drain_display done rc=%d pending=0x%x\n", rc, priv->pending_crtcs);
 }
 
 void msm_atomic_flush_display_threads(struct msm_drm_private *priv)
@@ -1082,12 +1087,20 @@ static struct drm_gem_object *shim_gem_prime_import(struct drm_device *dev,
 	if (IS_ERR(attach))
 		return ERR_CAST(attach);
 
-	get_dma_buf(dma_buf);
-	obj = msm_gem_import(dev, dma_buf, NULL);
-	if (IS_ERR(obj)) {
-		dma_buf_detach(dma_buf, attach);
-		dma_buf_put(dma_buf);
-		return obj;
+	{
+		struct sg_table *sgt = dma_buf_map_attachment(attach, DMA_BIDIRECTIONAL);
+		if (IS_ERR(sgt)) {
+			dma_buf_detach(dma_buf, attach);
+			return ERR_CAST(sgt);
+		}
+		get_dma_buf(dma_buf);
+		obj = msm_gem_import(dev, dma_buf, sgt);
+		if (IS_ERR(obj)) {
+			dma_buf_unmap_attachment(attach, sgt, DMA_BIDIRECTIONAL);
+			dma_buf_detach(dma_buf, attach);
+			dma_buf_put(dma_buf);
+			return obj;
+		}
 	}
 	obj->import_attach = attach;
 	return obj;
@@ -1126,7 +1139,7 @@ static void shim_gem_free_object(struct drm_gem_object *obj)
 {
 	if (is_shim_gem_obj(obj) && msm_kgsl_shim_get_ops()) {
 		static bool gf_logged;
-		if (!gf_logged) { gf_logged = true; pr_emerg("msm_drv: shim_gem_free first obj=%p\n", obj); }
+		if (!gf_logged) { gf_logged = true; LINDROID_LOG("msm_drv: shim_gem_free first obj=%p\n", obj); }
 		msm_kgsl_shim_get_ops()->gem_free(obj);
 	}
 	else
@@ -1269,7 +1282,7 @@ static void msm_lastclose(struct drm_device *dev)
 
 	{
 		extern bool drm_lindroid_is_msm_card0(struct drm_device *dev);
-		pr_emerg("msm_drv: msm_lastclose card0_skip=%d\n", drm_lindroid_is_msm_card0(dev));
+		LINDROID_LOG("msm_drv: msm_lastclose card0_skip=%d\n", drm_lindroid_is_msm_card0(dev));
 		if (!drm_lindroid_is_msm_card0(dev)) {
 			if (priv->fbdev) {
 				rc = drm_fb_helper_restore_fbdev_mode_unlocked(priv->fbdev);

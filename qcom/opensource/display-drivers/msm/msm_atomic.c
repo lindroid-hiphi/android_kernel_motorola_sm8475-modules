@@ -1,3 +1,8 @@
+extern int lindroid_trace_delay_ms;
+extern int lindroid_debug_log;
+#define LINDROID_LOG(fmt, ...) do { if (unlikely(lindroid_debug_log)) pr_emerg(fmt, ##__VA_ARGS__); } while (0)
+#define LINDROID_DELAY() do { if (unlikely(lindroid_trace_delay_ms > 0)) msleep(lindroid_trace_delay_ms); } while (0)
+#include <linux/delay.h>
 #include <linux/types.h>
 /*
  * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
@@ -579,7 +584,7 @@ static void complete_commit(struct msm_commit *c)
 		struct drm_plane *plane;
 		struct drm_plane_state *new_pstate;
 		int i;
-		pr_emerg("msm_cc: 0 before_wait_fences (container fast-path)\n"); msleep(200);
+		LINDROID_LOG("msm_cc: 0 before_wait_fences (container fast-path)\n"); LINDROID_DELAY();
 		for_each_new_plane_in_state(state, plane, new_pstate, i) {
 			if (new_pstate->fence) {
 				dma_fence_put(new_pstate->fence);
@@ -593,20 +598,20 @@ static void complete_commit(struct msm_commit *c)
 	{
 		static bool cc_traced;
 		bool trace_cc = drm_lindroid_container_owns_card0(dev);
-		if (trace_cc) { cc_traced = true; pr_emerg("msm_cc: 1 prepare_commit\n"); msleep(200); }
+		if (trace_cc) { cc_traced = true; LINDROID_LOG("msm_cc: 1 prepare_commit\n"); LINDROID_DELAY(); }
 		kms->funcs->prepare_commit(kms, state);
 
-		if (trace_cc) { pr_emerg("msm_cc: 2 modeset_disables\n"); msleep(200); }
+		if (trace_cc) { LINDROID_LOG("msm_cc: 2 modeset_disables\n"); LINDROID_DELAY(); }
 		msm_atomic_helper_commit_modeset_disables(dev, state);
 
-		if (trace_cc) { pr_emerg("msm_cc: 3 commit_planes\n"); msleep(200); }
+		if (trace_cc) { LINDROID_LOG("msm_cc: 3 commit_planes\n"); LINDROID_DELAY(); }
 		drm_atomic_helper_commit_planes(dev, state,
 					DRM_PLANE_COMMIT_ACTIVE_ONLY);
 
-		if (trace_cc) { pr_emerg("msm_cc: 4 modeset_enables\n"); msleep(200); }
+		if (trace_cc) { LINDROID_LOG("msm_cc: 4 modeset_enables\n"); LINDROID_DELAY(); }
 		msm_atomic_helper_commit_modeset_enables(dev, state);
 
-		if (trace_cc) { pr_emerg("msm_cc: 5 wait_done\n"); msleep(200); }
+		if (trace_cc) { LINDROID_LOG("msm_cc: 5 wait_done\n"); LINDROID_DELAY(); }
 	}
 
 	/* NOTE: _wait_for_vblanks() only waits for vblank on
@@ -623,7 +628,7 @@ static void complete_commit(struct msm_commit *c)
 	 */
 
 	msm_atomic_wait_for_commit_done(dev, state);
-	if (drm_lindroid_container_owns_card0(dev)) { pr_emerg("msm_cc: 6 after_wait_done\n"); msleep(200); }
+	if (drm_lindroid_container_owns_card0(dev)) { LINDROID_LOG("msm_cc: 6 after_wait_done\n"); LINDROID_DELAY(); }
 
 	drm_atomic_helper_cleanup_planes(dev, state);
 
@@ -764,9 +769,9 @@ int msm_atomic_commit(struct drm_device *dev,
 	{
 		static bool ac_traced;
 		bool trace_ac = drm_lindroid_container_owns_card0(dev);
-		if (trace_ac) { ac_traced = true; pr_emerg("msm_ac: 1 prepare_planes\n"); msleep(200); }
+		if (trace_ac) { ac_traced = true; LINDROID_LOG("msm_ac: 1 prepare_planes\n"); LINDROID_DELAY(); }
 		ret = drm_atomic_helper_prepare_planes(dev, state);
-		if (trace_ac) { pr_emerg("msm_ac: 2 after_prepare ret=%d\n", ret); msleep(200); }
+		if (trace_ac) { LINDROID_LOG("msm_ac: 2 after_prepare ret=%d\n", ret); LINDROID_DELAY(); }
 	}
 	if (ret) {
 		SDE_ATRACE_END("atomic_commit");
@@ -802,7 +807,7 @@ int msm_atomic_commit(struct drm_device *dev,
 		c->plane_mask |= (1 << drm_plane_index(plane));
 	}
 
-	if (drm_lindroid_container_owns_card0(dev)) { static bool ac3; if (!ac3) { ac3 = true; pr_emerg("msm_ac: 3 before_lock\n"); msleep(200); } }
+	if (drm_lindroid_container_owns_card0(dev)) { static bool ac3; if (!ac3) { ac3 = true; LINDROID_LOG("msm_ac: 3 before_lock\n"); LINDROID_DELAY(); } }
 	/* Protection for prepare_fence callback */
 retry:
 	ret = drm_modeset_lock(&state->dev->mode_config.connection_mutex,
@@ -818,7 +823,7 @@ retry:
 	 * mark our set of crtc's as busy:
 	 */
 
-	if (drm_lindroid_container_owns_card0(dev)) { static bool ac4; if (!ac4) { ac4 = true; pr_emerg("msm_ac: 4 start_atomic\n"); msleep(200); } }
+	if (drm_lindroid_container_owns_card0(dev)) { static bool ac4; if (!ac4) { ac4 = true; LINDROID_LOG("msm_ac: 4 start_atomic\n"); LINDROID_DELAY(); } }
 	/* Start Atomic */
 	{
 		extern bool drm_lindroid_container_owns_card0(struct drm_device *dev);
@@ -826,7 +831,7 @@ retry:
 		if (drm_lindroid_container_owns_card0(dev) &&
 		    ((priv->pending_crtcs & c->crtc_mask) ||
 		     (priv->pending_planes & c->plane_mask))) {
-			pr_emerg("msm_atomic: clearing stale pending crtcs=0x%x planes=0x%x\n",
+			LINDROID_LOG("msm_atomic: clearing stale pending crtcs=0x%x planes=0x%x\n",
 				 priv->pending_crtcs, priv->pending_planes);
 			priv->pending_crtcs = 0;
 			priv->pending_planes = 0;
@@ -875,7 +880,7 @@ retry:
 
 	if (drm_lindroid_container_owns_card0(dev)) {
 		static bool disp_once;
-		if (1) { disp_once = true; pr_emerg("msm_ac: 5 before_dispatch\n"); msleep(200); }
+		if (1) { disp_once = true; LINDROID_LOG("msm_ac: 5 before_dispatch\n"); LINDROID_DELAY(); }
 	}
 	drm_atomic_state_get(state);
 	msm_atomic_commit_dispatch(dev, state, c);
