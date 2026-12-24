@@ -831,10 +831,20 @@ retry:
 		if (drm_lindroid_container_owns_card0(dev) &&
 		    ((priv->pending_crtcs & c->crtc_mask) ||
 		     (priv->pending_planes & c->plane_mask))) {
-			LINDROID_LOG("msm_atomic: clearing stale pending crtcs=0x%x planes=0x%x\n",
-				 priv->pending_crtcs, priv->pending_planes);
-			priv->pending_crtcs = 0;
-			priv->pending_planes = 0;
+			int wrc = wait_event_interruptible_lock_irq_timeout(
+				priv->pending_crtcs_event,
+				!(priv->pending_crtcs & c->crtc_mask) &&
+				!(priv->pending_planes & c->plane_mask),
+				priv->pending_crtcs_event.lock,
+				msecs_to_jiffies(16));
+			if (wrc <= 0 &&
+			    ((priv->pending_crtcs & c->crtc_mask) ||
+			     (priv->pending_planes & c->plane_mask))) {
+				LINDROID_LOG("msm_atomic: clearing stale pending crtcs=0x%x planes=0x%x\n",
+					 priv->pending_crtcs, priv->pending_planes);
+				priv->pending_crtcs = 0;
+				priv->pending_planes = 0;
+			}
 		}
 		ret = wait_event_interruptible_locked(priv->pending_crtcs_event,
 				!(priv->pending_crtcs & c->crtc_mask) &&
